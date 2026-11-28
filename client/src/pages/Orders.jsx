@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import ProductLinks from '../components/ProductLinks.jsx';
+import ProductLinks, { AmazonLinks, amazonUrl } from '../components/ProductLinks.jsx';
 import api from '../api';
 import EditableAmount from '../components/EditableAmount.jsx';
 
@@ -193,6 +193,7 @@ export default function Orders() {
                   <button onClick={() => editTracking(o)} className="text-blue-600">✏️ {o.tracking_no ? '改跟踪号' : '填跟踪号'}</button>
                   {o.status === 'pending_purchase' && <button onClick={() => confirmPurchase(o)} className="text-green-600 font-medium">✓ 确认采购</button>}
                   <ProductLinks order={o} base="/catalog" />
+                  <AmazonLinks order={o} />
                 </div>
               </div>
             );
@@ -274,6 +275,7 @@ export default function Orders() {
                     <div className="flex flex-col items-end gap-1 whitespace-nowrap">
                       {o.status === 'pending_purchase' && <button onClick={() => confirmPurchase(o)} className="px-2 py-0.5 rounded bg-green-600 hover:bg-green-700 text-white font-medium">确认采购</button>}
                       <ProductLinks order={o} base="/catalog" />
+                      <AmazonLinks order={o} />
                       <button onClick={() => setDetailId(o.id)} className="text-blue-600 hover:underline">查看</button>
                     </div>
                   </td>
@@ -446,7 +448,11 @@ function OrderDetailModal({ id, onClose, onChanged }) {
                       const subCny = sub * rate;
                       return (
                         <tr key={it.id} className="border-t align-top">
-                          <td className="px-2 py-1 font-mono">{it.sku}</td>
+                          <td className="px-2 py-1 font-mono">
+                            {it.sku}
+                            {it.asin && <a href={amazonUrl(order.country, it.asin)} target="_blank" rel="noopener noreferrer"
+                              className="block text-xs text-amber-700 hover:underline" title="打开亚马逊商品页">🅰 {it.asin}</a>}
+                          </td>
                           <td className="px-2 py-1 text-right">{qty}</td>
                           <td className="px-2 py-1 text-right">{symbol}{unit.toFixed(2)}</td>
                           <td className="px-2 py-1 text-right">{symbol}{sub.toFixed(2)}</td>
