@@ -79,7 +79,7 @@ router.get('/:id', authRequired, (req, res) => {
   if (!row) return res.status(404).json({ error: '订单不存在' });
   // 商品单价不直接返回库里存的 unit_price：部分来源（如「导入历史订单」）存的是供应商真实单价。
   // 按各行金额占比把订单「采购(原币)」总额分摊到各行，保证分销商看到的单价合计 = 其采购价，不暴露真实成本。
-  const rawItems = db.prepare('SELECT id, sku, product_name, quantity, unit_price FROM purchase_order_items WHERE order_id = ?').all(row.id);
+  const rawItems = db.prepare('SELECT id, sku, asin, product_name, quantity, unit_price FROM purchase_order_items WHERE order_id = ?').all(row.id);
   const lineTotal = (it) => (Number(it.unit_price) || 0) * (Number(it.quantity) || 0);
   const rawSum = rawItems.reduce((t, it) => t + lineTotal(it), 0);
   const totalQty = rawItems.reduce((t, it) => t + (Number(it.quantity) || 0), 0);
@@ -87,7 +87,7 @@ router.get('/:id', authRequired, (req, res) => {
   const items = rawItems.map(it => {
     const qty = Number(it.quantity) || 0;
     const share = rawSum > 0 ? lineTotal(it) / rawSum : (totalQty > 0 ? qty / totalQty : 0);
-    return { id: it.id, sku: it.sku, product_name: it.product_name, quantity: it.quantity, unit_price: qty > 0 ? display * share / qty : 0 };
+    return { id: it.id, sku: it.sku, asin: it.asin, product_name: it.product_name, quantity: it.quantity, unit_price: qty > 0 ? display * share / qty : 0 };
   });
   const shipping = db.prepare('SELECT * FROM purchase_order_shipping WHERE order_id = ?').get(row.id);
   res.json({ ...row, items, shipping: shipping || null });

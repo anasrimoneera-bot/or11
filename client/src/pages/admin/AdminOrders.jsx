@@ -1,5 +1,5 @@
 import { useEffect, useState, lazy, Suspense } from 'react';
-import ProductLinks from '../../components/ProductLinks.jsx';
+import ProductLinks, { AmazonLinks, amazonUrl } from '../../components/ProductLinks.jsx';
 import api from '../../api';
 import EditableAmount from '../../components/EditableAmount.jsx';
 
@@ -357,6 +357,7 @@ export default function AdminOrders() {
                   </>
                 )}
                 <ProductLinks order={o} base="/admin/catalog" />
+                <AmazonLinks order={o} />
                 <button onClick={() => setDetailOrder(o)} className="text-blue-600 hover:underline">详情</button>
                 <button onClick={() => setAssignOrder(o)} className="text-blue-600 hover:underline">👤 分配</button>
                 <button onClick={() => deleteOrder(o)} className="text-red-600 hover:underline">删除</button>
@@ -500,6 +501,7 @@ export default function AdminOrders() {
                       </>
                     )}
                     <ProductLinks order={o} base="/admin/catalog" className="text-xs" />
+                    <AmazonLinks order={o} className="text-xs" />
                     <button onClick={() => setDetailOrder(o)} className="text-blue-600 hover:underline text-xs">详情</button>
                     <button onClick={() => deleteOrder(o)} className="text-red-600 hover:underline text-xs">删除</button>
                   </div>
@@ -701,7 +703,11 @@ function OrderDetailModal({ orderId, onClose, onSaved }) {
                 <tbody>
                   {(data.items || []).map(it => (
                     <tr key={it.id} className="border-t">
-                      <td className="px-2 py-1 font-mono">{it.sku}</td>
+                      <td className="px-2 py-1 font-mono">
+                        {it.sku}
+                        {it.asin && <a href={amazonUrl(data.country, it.asin)} target="_blank" rel="noopener noreferrer"
+                          className="block text-xs text-amber-700 hover:underline" title="打开亚马逊商品页">🅰 {it.asin}</a>}
+                      </td>
                       <td className="px-2 py-1">{it.product_name || '—'}</td>
                       <td className="px-2 py-1 text-right">{it.quantity}</td>
                       <td className="px-2 py-1 text-right">{amazonSym(data.country)}{Number(it.unit_price || 0).toFixed(2)}</td>

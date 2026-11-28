@@ -12,6 +12,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 const AMAZON_COLS = {
   order_id: 'order-id',
   order_item_id: 'order-item-id',
+  asin: 'asin',
   sku: 'sku',
   quantity: 'quantity-purchased',
   recipient_name: 'recipient-name',
@@ -40,6 +41,12 @@ function swapAddress(a1, a2) {
   return a2 ? { ship_address1: a2, ship_address2: a1 } : { ship_address1: a1, ship_address2: a2 };
 }
 
+// ASIN 是 10 位字母数字（如 B0XXXXXXXX），不合格的丢弃，避免拼进亚马逊链接时出问题
+const cleanAsin = (v) => {
+  const s = String(v || '').trim().toUpperCase();
+  return /^[A-Z0-9]{10}$/.test(s) ? s : null;
+};
+
 function parseAmazonTemplate(buffer) {
   const wb = XLSX.read(buffer, { type: 'buffer' });
   const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -54,6 +61,7 @@ function parseAmazonTemplate(buffer) {
       row_no: idx + 2, // 表头是第 1 行
       amazon_order_id: get(AMAZON_COLS.order_id),
       amazon_order_item_id: get(AMAZON_COLS.order_item_id),
+      asin: cleanAsin(get(AMAZON_COLS.asin)),
       sku: get(AMAZON_COLS.sku),
       quantity: Number(get(AMAZON_COLS.quantity)) || 0,
       recipient_name: get(AMAZON_COLS.recipient_name),
@@ -89,6 +97,7 @@ function parseAmazonReportTxt(buffer, shopName) {
   const cols = {
     order_id: idx('order-id'),
     order_item_id: idx('order-item-id'),
+    asin: idx('asin'),
     quantity: idx('quantity-purchased'),
     recipient_name: idx('recipient-name'),
     ship_address1: idx('ship-address-1'),
@@ -117,6 +126,7 @@ function parseAmazonReportTxt(buffer, shopName) {
       row_no: i + 1,
       amazon_order_id: get(cols.order_id),
       amazon_order_item_id: get(cols.order_item_id),
+      asin: cleanAsin(get(cols.asin)),
       sku: dash >= 0 ? rawSku.slice(dash + 1) : rawSku,
       quantity: Number(get(cols.quantity)) || 0,
       recipient_name: get(cols.recipient_name),
@@ -389,8 +399,8 @@ router.post('/submit', authRequired, async (req, res) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_purchase')
   `);
   const insItem = db.prepare(`
-    INSERT INTO purchase_order_items (order_id, sku, product_name, quantity, unit_price)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO purchase_order_items (order_id, sku, product_name, quantity, unit_price, asin)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
   const insShip = db.prepare(`
     INSERT OR REPLACE INTO purchase_order_shipping
@@ -432,6 +442,7 @@ router.post('/submit', authRequired, async (req, res) => {
           product_name: it.product_name || '',
           quantity: qty,
           unit_marked_up: rawUnit * factor,
+          asin: cleanAsin(it.asin), // 提交的行来自客户端，服务端再校验一次
         });
       }
       const displayUsd = realUsd * factor;
@@ -463,7 +474,7 @@ router.post('/submit', authRequired, async (req, res) => {
         for (const it of resolvedItems) {
           // unit_price 存加价后的单价 - 分销商查看订单详情时看到的就是他们支付的单价
           // 不暴露 raw b2b_price（避免泄露真实成本）。总成本通过 purchase_orders.real_amount_usd 记录
-          insItem.run(id, it.sku, it.product_name, it.quantity, it.unit_marked_up);
+          insItem.run(id, it.sku, it.product_name, it.quantity, it.unit_marked_up, it.asin);
         }
         results.created.push({ amazon_order_id: orderId, id, lines: resolvedItems.length });
       } catch (e) {

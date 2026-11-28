@@ -365,6 +365,12 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   }
 })();
 
+// 订单明细的亚马逊 ASIN（订单报告 / 模板里的 asin 列），订单页可直接打开对应站点的商品详情
+(function ensureItemAsinColumn() {
+  const cols = new Set(db.prepare("PRAGMA table_info(purchase_order_items)").all().map(c => c.name));
+  if (!cols.has('asin')) db.exec("ALTER TABLE purchase_order_items ADD COLUMN asin TEXT");
+})();
+
 // 商品名称 / 分类（API 同步时写入；category 为 category_path 第一级，供分类筛选）
 (function ensureProductDetailColumns() {
   const cols = new Set(db.prepare("PRAGMA table_info(dropxl_products)").all().map(c => c.name));
