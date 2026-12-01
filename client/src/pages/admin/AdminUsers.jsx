@@ -1,12 +1,23 @@
 import { useEffect, useState } from 'react';
 import api from '../../api';
 
+// 账户有效期显示：不限期 / 剩余 N 天 / 已到期
+export function expiryInfo(expiresAt) {
+  if (!expiresAt) return { text: '不限期', cls: 'text-gray-500' };
+  const ms = Date.parse(expiresAt) - Date.now();
+  const date = new Date(expiresAt).toLocaleDateString();
+  if (ms <= 0) return { text: `已到期（${date}）`, cls: 'text-red-600 font-semibold' };
+  const days = Math.ceil(ms / 86400000);
+  return { text: `剩余 ${days} 天（${date}）`, cls: days <= 7 ? 'text-orange-600 font-semibold' : 'text-green-700' };
+}
+
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
   const [me, setMe] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [balanceUser, setBalanceUser] = useState(null);
   const [editUser, setEditUser] = useState(null);
+  const [expiryUser, setExpiryUser] = useState(null);
 
   const load = () => api.get('/admin/users').then(r => setUsers(r.data));
   useEffect(() => { load(); api.get('/auth/me').then(r => setMe(r.data)); }, []);
@@ -34,10 +45,12 @@ export default function AdminUsers() {
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 mb-2">
               <span>等级：{u.member_level}</span>
               <span>SKU：{u.sku_limit}</span>
+              <span className={expiryInfo(u.expires_at).cls}>有效期：{expiryInfo(u.expires_at).text}</span>
               <span className="text-gray-400">{(u.created_at || '').slice(0, 10)}</span>
             </div>
             <div className="flex gap-3 text-xs">
               {isOwner && <button onClick={() => setBalanceUser(u)} className="text-blue-600 hover:underline">充值/扣款</button>}
+              {isOwner && <button onClick={() => setExpiryUser(u)} className="text-indigo-600 hover:underline">有效期</button>}
               <button onClick={() => setEditUser(u)} className="text-gray-700 hover:underline">编辑</button>
               {isOwner && (
                 <button onClick={async () => {
@@ -62,6 +75,7 @@ export default function AdminUsers() {
               <th className="px-3 py-2 text-left">会员等级</th>
               <th className="px-3 py-2 text-right">SKU限制</th>
               <th className="px-3 py-2 text-right">余额</th>
+              <th className="px-3 py-2 text-left">账户有效期</th>
               <th className="px-3 py-2 text-left">注册时间</th>
               <th className="px-3 py-2"></th>
             </tr>
@@ -76,9 +90,11 @@ export default function AdminUsers() {
                 <td className="px-3 py-2">{u.member_level}</td>
                 <td className="px-3 py-2 text-right">{u.sku_limit}</td>
                 <td className={`px-3 py-2 text-right font-semibold ${u.balance < 0 ? 'text-red-600' : 'text-green-600'}`}>¥{(u.balance || 0).toFixed(2)}</td>
+                <td className={`px-3 py-2 text-xs whitespace-nowrap ${expiryInfo(u.expires_at).cls}`}>{expiryInfo(u.expires_at).text}</td>
                 <td className="px-3 py-2 text-xs">{u.created_at}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   {isOwner && <button onClick={() => setBalanceUser(u)} className="text-blue-600 text-xs mr-2 hover:underline">充值/扣款</button>}
+                  {isOwner && <button onClick={() => setExpiryUser(u)} className="text-indigo-600 text-xs mr-2 hover:underline">有效期</button>}
                   <button onClick={() => setEditUser(u)} className="text-gray-600 text-xs mr-2 hover:underline">编辑</button>
                   {isOwner && (
                     <button
@@ -105,6 +121,7 @@ export default function AdminUsers() {
       {showCreate && <CreateModal onClose={() => setShowCreate(false)} onDone={() => { setShowCreate(false); load(); }} />}
       {balanceUser && <BalanceModal user={balanceUser} onClose={() => setBalanceUser(null)} onDone={() => { setBalanceUser(null); load(); }} />}
       {editUser && <EditModal user={editUser} onClose={() => setEditUser(null)} onDone={() => { setEditUser(null); load(); }} />}
+      {expiryUser && <ExpiryModal user={expiryUser} onClose={() => setExpiryUser(null)} onDone={() => { setExpiryUser(null); load(); }} />}
     </div>
   );
 }
@@ -176,10 +193,44 @@ function BalanceModal({ user, onClose, onDone }) {
   );
 }
 
+// 设置账户有效期（仅 BOSS）：从现在起有效 N 天；到期未续期则无法登录。也可设为不限期
+function ExpiryModal({ user, onClose, onDone }) {
+  const [days, setDays] = useState('');
+  const save = async (value) => {
+    if (value !== null && (value === '' || !(Number(value) >= 0))) return alert('请输入有效天数');
+    try {
+      await api.put(`/admin/users/${user.id}/expiry`, { days: value === null ? null : Number(value) });
+      onDone();
+    } catch (e) { alert(e.response?.data?.error || '保存失败'); }
+  };
+  const cur = expiryInfo(user.expires_at);
+  const preview = days !== '' && Number(days) >= 0 ? new Date(Date.now() + Number(days) * 86400000).toLocaleString() : null;
+  return (
+    <Modal title={`账户有效期 - ${user.username}`} onClose={onClose}>
+      <div className="bg-blue-50 rounded p-3 mb-3 text-sm">当前：<b className={cur.cls}>{cur.text}</b></div>
+      <label className="text-sm">有效天数（从现在起计算）</label>
+      <input className="field mb-2" type="number" min="0" step="1" value={days} onChange={e => setDays(e.target.value)} placeholder="例：30" autoFocus />
+      <div className="flex flex-wrap gap-2 mb-2">
+        {[30, 90, 180, 365].map(d => (
+          <button key={d} type="button" onClick={() => setDays(String(d))} className="btn btn-ghost border text-xs py-1 px-2">{d} 天</button>
+        ))}
+      </div>
+      {preview && <div className="text-xs text-gray-600 mb-2">到期时间：{preview}（到期后未续期将无法登录）</div>}
+      <div className="flex justify-between gap-2 mt-4">
+        <button className="btn btn-ghost border text-sm" onClick={() => save(null)}>设为不限期</button>
+        <div className="flex gap-2">
+          <button className="btn btn-ghost" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" onClick={() => save(days)}>保存</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function EditModal({ user, onClose, onDone }) {
   const [f, setF] = useState({
     display_name: user.display_name || '', email: user.email || '', phone: user.phone || '',
-    company: user.company || '', member_level: user.member_level, sku_limit: user.sku_limit, member_days: user.member_days,
+    company: user.company || '', member_level: user.member_level, sku_limit: user.sku_limit,
   });
   const [newPass, setNewPass] = useState('');
   const submit = async () => {
@@ -199,7 +250,6 @@ function EditModal({ user, onClose, onDone }) {
           <option>一级分销</option><option>二级分销</option><option>三级分销</option><option>VIP分销</option>
         </select>
         <input className="field" type="number" placeholder="SKU限制" value={f.sku_limit} onChange={e => setF({ ...f, sku_limit: e.target.value })} />
-        <input className="field" type="number" placeholder="会员天数" value={f.member_days} onChange={e => setF({ ...f, member_days: e.target.value })} />
         <input className="field" type="password" placeholder="重置密码(留空不改)" value={newPass} onChange={e => setNewPass(e.target.value)} />
       </div>
       <div className="flex justify-end gap-2 mt-4">

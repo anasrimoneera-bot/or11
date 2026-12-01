@@ -28,7 +28,7 @@ export default function Balance() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <BigStat title="人民币余额" value={`¥${(data.balance || 0).toFixed(2)}`} icon="¥" bg="bg-red-500" />
         <BigStat title="会员等级" value={user?.member_level || '一级分销'} icon="V" bg="bg-orange-500" />
-        <BigStat title="会员天数" value={`${user?.member_days || 0} 天`} icon="D" bg="bg-indigo-500" />
+        <BigStat title="账户有效期" value={accountValidity(user?.expires_at)} icon="D" bg="bg-indigo-500" />
       </div>
 
       <div className="rounded-xl shadow overflow-hidden">
@@ -103,4 +103,12 @@ function BigStat({ title, value, icon, bg }) {
       </div>
     </div>
   );
+}
+
+// 账户有效期：不限期 / 剩余 N 天（到期日）/ 已到期
+function accountValidity(expiresAt) {
+  if (!expiresAt) return '不限期';
+  const ms = Date.parse(expiresAt) - Date.now();
+  if (ms <= 0) return '已到期';
+  return `剩余 ${Math.ceil(ms / 86400000)} 天（${new Date(expiresAt).toLocaleDateString()}）`;
 }

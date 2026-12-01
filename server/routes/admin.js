@@ -55,7 +55,7 @@ router.get('/users', (req, res) => {
   const where = req.query.include_admins === '1' ? '' : 'WHERE u.is_admin = 0';
   const rows = db.prepare(`
     SELECT u.id, u.username, u.display_name, u.email, u.phone, u.company, u.role,
-           u.member_level, u.member_days, u.sku_limit, u.created_at, u.is_admin,
+           u.member_level, u.member_days, u.sku_limit, u.expires_at, u.created_at, u.is_admin,
            IFNULL(b.balance, 0) AS balance
     FROM users u
     LEFT JOIN user_balance b ON b.user_id = u.id
@@ -189,6 +189,28 @@ router.post('/users', (req, res) => {
   setAudit(res, { target_id: info.lastInsertRowid, target_name: `${display_name || username}（${username}）`,
     summary: `创建分销商: ${username} - 会员等级=${member_level || '一级分销'}, SKU限制=${sku_limit || 100}` });
   res.json({ ok: true, id: info.lastInsertRowid });
+});
+
+// 设置账户有效期（仅 BOSS）：days ≥ 0 → 从现在起有效 days 天；days 为空 / null → 不限期。
+// 到期后该账户无法登录，已登录的会话在下一次请求时退出；重新设置天数后立即恢复。
+router.put('/users/:id/expiry', ownerRequired, (req, res) => {
+  const raw = req.body?.days;
+  let expiresAt = null;
+  if (raw !== null && raw !== undefined && raw !== '') {
+    const days = Number(raw);
+    if (!isFinite(days) || days < 0 || days > 36500) return res.status(400).json({ error: '有效天数需为 0–36500 的数字' });
+    expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+  }
+  const u = db.prepare('SELECT id, username, display_name, is_owner, expires_at FROM users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  if (u.is_owner) return res.status(400).json({ error: 'BOSS 账号不设有效期' });
+  db.prepare('UPDATE users SET expires_at = ? WHERE id = ?').run(expiresAt, u.id);
+  const fmt = (v) => (v ? v.slice(0, 16).replace('T', ' ') : '不限期');
+  setAudit(res, {
+    target_id: String(u.id), target_name: `${u.display_name || ''}（${u.username}）`,
+    summary: `账户有效期：${fmt(u.expires_at)} → ${fmt(expiresAt)}${expiresAt ? `（${Number(raw)} 天）` : ''}`,
+  });
+  res.json({ ok: true, expires_at: expiresAt });
 });
 
 router.put('/users/:id', (req, res) => {
