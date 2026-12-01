@@ -365,6 +365,12 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   }
 })();
 
+// 账户有效期（BOSS 设定有效天数后写入到期时间）：NULL = 不限期；到期后禁止登录，已登录的下一次请求即退出。BOSS 账号不受限
+(function ensureUserExpiryColumn() {
+  const cols = new Set(db.prepare("PRAGMA table_info(users)").all().map(c => c.name));
+  if (!cols.has('expires_at')) db.exec("ALTER TABLE users ADD COLUMN expires_at TEXT");
+})();
+
 // 订单明细的亚马逊 ASIN（订单报告 / 模板里的 asin 列），订单页可直接打开对应站点的商品详情
 (function ensureItemAsinColumn() {
   const cols = new Set(db.prepare("PRAGMA table_info(purchase_order_items)").all().map(c => c.name));

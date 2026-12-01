@@ -1,13 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 
 export default function Login({ onLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(() => {
+    try { const r = sessionStorage.getItem('logoutReason'); sessionStorage.removeItem('logoutReason'); return r || ''; } catch { return ''; }
+  });
   const [loading, setLoading] = useState(false);
   const [showReset, setShowReset] = useState(false);
+  // 登录页已打开时才收到「账户到期」的退出原因（未整页刷新），直接显示
+  useEffect(() => {
+    const onReason = (e) => { setErr(e.detail || ''); try { sessionStorage.removeItem('logoutReason'); } catch {} };
+    window.addEventListener('logout-reason', onReason);
+    return () => window.removeEventListener('logout-reason', onReason);
+  }, []);
   const nav = useNavigate();
 
   const submit = async (e) => {

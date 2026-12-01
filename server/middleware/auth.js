@@ -60,16 +60,25 @@ function verifyTicket(token, expectedPurpose) {
   return p;
 }
 
+// 账户是否已到期（BOSS 永不到期；expires_at 为空 = 不限期）
+const EXPIRED_MSG = '账户已到期，请联系管理员续期';
+function isExpired(user) {
+  return !!(user && !user.is_owner && user.expires_at && Date.now() > Date.parse(user.expires_at));
+}
+
 function authRequired(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : req.cookies?.token;
   if (!token) return res.status(401).json({ error: '未登录' });
   try {
     req.user = jwt.verify(token, SECRET);
-    next();
   } catch (e) {
-    res.status(401).json({ error: '登录已过期' });
+    return res.status(401).json({ error: '登录已过期' });
   }
+  // 每次请求按主键查一次到期时间：到期后已登录的会话也立即失效（改续期后立即恢复，无需重新发 token）
+  const row = db.prepare('SELECT is_owner, expires_at FROM users WHERE id = ?').get(req.user.id);
+  if (isExpired(row)) return res.status(401).json({ error: EXPIRED_MSG, expired: true });
+  next();
 }
 
 // 中间件工厂：允许 Authorization 头(完整会话)或 ?ticket=<jwt>(用途绑定短期票据)二选一通过。
@@ -120,6 +129,7 @@ function canViewCost(user) {
 }
 
 module.exports = {
+  isExpired, EXPIRED_MSG,
   canViewCost,
   sign, signTicket, verifyTicket,
   authRequired, authOrTicket, adminRequired, ownerRequired, permRequired,

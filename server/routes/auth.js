@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const db = require('../db');
-const { sign, authRequired, getUserPermissions, GRANTABLE_KEYS } = require('../middleware/auth');
+const { sign, authRequired, getUserPermissions, GRANTABLE_KEYS, isExpired, EXPIRED_MSG } = require('../middleware/auth');
 const { isSmtpConfigured, sendMail } = require('../mailer');
 
 const router = express.Router();
@@ -15,6 +15,7 @@ router.post('/login', (req, res) => {
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: '用户名或密码错误' });
   }
+  if (isExpired(user)) return res.status(403).json({ error: EXPIRED_MSG });
   const token = sign({ id: user.id, username: user.username, role: user.role, is_admin: !!user.is_admin, is_owner: !!user.is_owner });
   res.json({
     token,
@@ -34,7 +35,7 @@ router.post('/login', (req, res) => {
 });
 
 router.get('/me', authRequired, (req, res) => {
-  const user = db.prepare('SELECT id, username, display_name, email, phone, company, address, role, is_admin, is_owner, member_level, member_days, sku_limit, created_at FROM users WHERE id = ?').get(req.user.id);
+  const user = db.prepare('SELECT id, username, display_name, email, phone, company, address, role, is_admin, is_owner, member_level, member_days, sku_limit, expires_at, created_at FROM users WHERE id = ?').get(req.user.id);
   if (!user) return res.status(404).json({ error: '用户不存在' });
   const bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(user.id);
   user.balance = bal?.balance || 0;
