@@ -7,6 +7,9 @@ const ACTIONS = [
   { re: /^POST \/users\/(\d+)\/reset-password$/, action: '重置分销商密码', target: 'user' },
   { re: /^PUT \/users\/(\d+)\/expiry$/, action: '设置账户有效期', target: 'user' },
   { re: /^POST \/users\/(\d+)\/balance$/, action: '调整分销商余额', target: 'user' },
+  { re: /^POST \/topups\/\d+\/approve$/, action: '充值申请审核通过（入账）', target: 'user' },
+  { re: /^POST \/topups\/\d+\/reject$/, action: '驳回充值申请', target: 'user' },
+  { re: /^PUT \/topups\/payee-info$/, action: '更新充值收款信息' },
   // 订单
   { re: /^POST \/orders\/(\d+)\/confirm$/, action: '确认采购订单（扣款）', target: 'order' },
   { re: /^POST \/orders\/manual$/, action: '手工新增订单', target: 'order' },

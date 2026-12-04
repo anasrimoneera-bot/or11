@@ -41,6 +41,7 @@ const AdminProducts = lazyWithRetry(() => import('./pages/admin/AdminProducts.js
 const AdminAfterSalesPolicy = lazyWithRetry(() => import('./pages/admin/AdminAfterSalesPolicy.jsx'));
 const AdminSettings = lazyWithRetry(() => import('./pages/admin/AdminSettings.jsx'));
 const AdminFinance = lazyWithRetry(() => import('./pages/admin/AdminFinance.jsx'));
+const AdminTopups = lazyWithRetry(() => import('./pages/admin/AdminTopups.jsx'));
 const AfterSalesTemplates = lazyWithRetry(() => import('./pages/AfterSalesTemplates.jsx'));
 const Forum = lazyWithRetry(() => import('./pages/Forum.jsx'));
 const Catalog = lazyWithRetry(() => import('./pages/Catalog.jsx'));
@@ -97,6 +98,7 @@ export default function App() {
             {(user?.is_owner || perms.includes('aftersales_policy')) && <Route path="/admin/aftersales-policy" element={<Lazy><AdminAfterSalesPolicy /></Lazy>} />}
             {(user?.is_owner || perms.includes('settings')) && <Route path="/admin/settings" element={<Lazy><AdminSettings user={user} /></Lazy>} />}
             {(user?.is_owner || perms.includes('finance')) && <Route path="/admin/finance" element={<Lazy><AdminFinance /></Lazy>} />}
+            {user?.is_owner && <Route path="/admin/topups" element={<Lazy><AdminTopups /></Lazy>} />}
             <Route path="/profile" element={<Profile user={user} setUser={setUser} />} />
             <Route path="*" element={<Navigate to="/admin" />} />
           </>

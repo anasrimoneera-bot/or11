@@ -13,6 +13,7 @@ app.use('/api/orders/batch', require('./routes/batchOrders'));
 app.use('/api/orders', require('./routes/orders'));
 app.use('/api/aftersales', require('./routes/aftersales'));
 app.use('/api/balance', require('./routes/balance'));
+app.use('/api/topup', require('./routes/topup'));
 app.use('/api/products', require('./routes/products'));
 app.use('/api/catalog', require('./routes/catalog'));
 app.use('/api/dashboard', require('./routes/dashboard'));
