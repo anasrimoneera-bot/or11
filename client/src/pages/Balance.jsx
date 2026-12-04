@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../api';
+import TopupRequests from '../components/TopupRequests.jsx';
 
 const typeColor = {
   '充值': 'bg-green-100 text-green-700',
@@ -30,6 +31,8 @@ export default function Balance() {
         <BigStat title="会员等级" value={user?.member_level || '一级分销'} icon="V" bg="bg-orange-500" />
         <BigStat title="账户有效期" value={accountValidity(user?.expires_at)} icon="D" bg="bg-indigo-500" />
       </div>
+
+      <TopupRequests onChanged={load} />
 
       <div className="rounded-xl shadow overflow-hidden">
         <div className="bg-purple-600 text-white p-4 font-medium">📓 人民币余额变动记录</div>

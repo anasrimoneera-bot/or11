@@ -318,6 +318,90 @@ router.get('/users/:id/balance-records', (req, res) => {
   res.json(rows);
 });
 
+// ============ 充值申请审核（仅 BOSS）：通过即自动入账 ============
+router.get('/topups', ownerRequired, (req, res) => {
+  const { status = 'pending', limit = 50, offset = 0 } = req.query;
+  const conds = [];
+  const args = [];
+  if (status !== 'all') { conds.push('t.status = ?'); args.push(status); }
+  const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+  const lim = Math.min(Number(limit) || 50, 200);
+  const rows = db.prepare(`
+    SELECT t.id, t.user_id, u.username, u.display_name, t.amount, t.approved_amount, t.method, t.payer_note,
+           t.receipt_name, t.status, t.review_note, t.created_at, t.reviewed_at
+    FROM topup_requests t LEFT JOIN users u ON u.id = t.user_id
+    ${where} ORDER BY t.id DESC LIMIT ? OFFSET ?
+  `).all(...args, lim, Number(offset) || 0);
+  const total = db.prepare(`SELECT COUNT(*) AS c FROM topup_requests t ${where}`).get(...args).c;
+  const pending = db.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE status = 'pending'").get().c;
+  res.json({ rows, total, pending, payee_info: require('../settings').getSetting('topup_payee_info') || '' });
+});
+
+router.put('/topups/payee-info', ownerRequired, (req, res) => {
+  const v = String(req.body?.payee_info || '').slice(0, 2000);
+  require('../settings').setSetting('topup_payee_info', v);
+  setAudit(res, { summary: '更新充值收款信息' });
+  res.json({ ok: true });
+});
+
+router.post('/topups/:id/approve', ownerRequired, (req, res) => {
+  const id = Number(req.params.id);
+  const t = db.prepare('SELECT * FROM topup_requests WHERE id = ?').get(id);
+  if (!t) return res.status(404).json({ error: '申请不存在' });
+  const raw = req.body?.approved_amount;
+  const amt = Math.round(Number(raw == null || raw === '' ? t.amount : raw) * 100) / 100;
+  if (!(amt > 0) || amt > 1000000) return res.status(400).json({ error: '请输入有效的入账金额' });
+  const note = String(req.body?.review_note || '').slice(0, 200);
+  const result = db.transaction(() => {
+    // 条件更新：只有 pending 才能通过，防止并发/重复点击二次入账
+    const r = db.prepare(`
+      UPDATE topup_requests SET status = 'approved', approved_amount = ?, review_note = ?, reviewer_id = ?,
+             reviewed_at = CURRENT_TIMESTAMP, user_unread = 1
+      WHERE id = ? AND status = 'pending'
+    `).run(amt, note || null, req.user.id, id);
+    if (r.changes !== 1) return null;
+    const bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(t.user_id);
+    if (!bal) db.prepare('INSERT INTO user_balance (user_id, balance) VALUES (?, 0)').run(t.user_id);
+    const cur = bal?.balance || 0;
+    const newBal = cur + amt;
+    db.prepare('UPDATE user_balance SET balance = ? WHERE user_id = ?').run(newBal, t.user_id);
+    const rec = db.prepare(`
+      INSERT INTO balance_records (user_id, type, amount, balance_after, description)
+      VALUES (?, '充值', ?, ?, ?)
+    `).run(t.user_id, amt, newBal, `充值申请 #${id} 审核通过（${t.method || '转账'}）`);
+    db.prepare('UPDATE topup_requests SET balance_record_id = ? WHERE id = ?').run(rec.lastInsertRowid, id);
+    return { cur, newBal };
+  })();
+  if (!result) return res.status(409).json({ error: '该申请已被处理' });
+  const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(t.user_id);
+  setAudit(res, {
+    target_id: t.user_id,
+    target_name: u ? `${u.display_name || ''}（${u.username}）` : null,
+    summary: `充值申请 #${id} 通过: +¥${amt.toFixed(2)}（申请 ¥${t.amount.toFixed(2)}）  余额: ¥${result.cur.toFixed(2)} → ¥${result.newBal.toFixed(2)}${note ? ' - ' + note : ''}`,
+  });
+  res.json({ ok: true, balance: result.newBal });
+});
+
+router.post('/topups/:id/reject', ownerRequired, (req, res) => {
+  const id = Number(req.params.id);
+  const note = String(req.body?.review_note || '').trim().slice(0, 200);
+  if (!note) return res.status(400).json({ error: '请填写驳回原因' });
+  const t = db.prepare('SELECT user_id, amount FROM topup_requests WHERE id = ?').get(id);
+  if (!t) return res.status(404).json({ error: '申请不存在' });
+  const r = db.prepare(`
+    UPDATE topup_requests SET status = 'rejected', review_note = ?, reviewer_id = ?, reviewed_at = CURRENT_TIMESTAMP, user_unread = 1
+    WHERE id = ? AND status = 'pending'
+  `).run(note, req.user.id, id);
+  if (r.changes !== 1) return res.status(409).json({ error: '该申请已被处理' });
+  const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(t.user_id);
+  setAudit(res, {
+    target_id: t.user_id,
+    target_name: u ? `${u.display_name || ''}（${u.username}）` : null,
+    summary: `充值申请 #${id} 驳回（¥${t.amount.toFixed(2)}）: ${note}`,
+  });
+  res.json({ ok: true });
+});
+
 // ============ 财务管理（仅店主）：全用户余额变动明细 + 按用户筛选 + 分页 ============
 // 只呈现近三个月的记录（更早的明细不再返回，历史数据本身保留在库里）
 const FINANCE_RECENT = "r.created_at >= datetime('now', '-3 months')";

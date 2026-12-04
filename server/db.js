@@ -326,6 +326,28 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   attempts INTEGER DEFAULT 0,
   last_sent_at INTEGER DEFAULT 0
 );
+
+-- 分销商充值申请：提交转账凭证 → BOSS 审核通过后自动入账
+CREATE TABLE IF NOT EXISTS topup_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  amount REAL NOT NULL,
+  approved_amount REAL,
+  method TEXT,
+  payer_note TEXT,
+  receipt_file TEXT NOT NULL,
+  receipt_name TEXT,
+  receipt_mime TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id INTEGER,
+  review_note TEXT,
+  balance_record_id INTEGER,
+  user_unread INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_topup_user ON topup_requests(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_requests(status, id);
 `);
 
 // 迁移：PR-B 早期版本曾使用 code 作为单一 PK + 多个 API 同步相关字段。
