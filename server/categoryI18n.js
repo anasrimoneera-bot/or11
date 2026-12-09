@@ -1,7 +1,7 @@
 // 商品分类：修复乱码（ä/ö/ü/ß 等被上游写成「?」，如 M?bel → Möbel）+ 中文翻译。
 // 供应商分类就是 Google 商品分类（Google Product Taxonomy），各语言版本按分类 ID 一一对应；
-// data/category-taxonomy.json 存各语言的分类名（按 ID 对齐，parent 为父级下标）和中文名。
-const TAX = require('./data/category-taxonomy.json');
+// category-taxonomy.json 存各语言的分类名（按 ID 对齐，parent 为父级下标）和中文名。
+const TAX = require('./category-taxonomy.json');
 
 const LANG_OF_COUNTRY = { 美国: 'en', 英国: 'en', 德国: 'de', 法国: 'fr', 荷兰: 'nl', 意大利: 'it', 西班牙: 'es', 波兰: 'pl' };
 const SEP = ' > ';
