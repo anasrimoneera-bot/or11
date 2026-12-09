@@ -61,7 +61,8 @@ export default function CatalogDetail() {
                 <span key={i}>
                   {i > 0 && <span className="mx-1 text-gray-400">›</span>}
                   <Link className="text-blue-600 hover:underline"
-                    to={`${base}?${new URLSearchParams({ country: item.country, cat: all.slice(0, i + 1).join(' > ') })}`}>{seg}</Link>
+                    to={`${base}?${new URLSearchParams({ country: item.country, cat: all.slice(0, i + 1).join(' > ') })}`}
+                    title={seg}>{item.category_zh?.[i] || seg}</Link>
                 </span>
               ))}
             </div>

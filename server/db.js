@@ -336,6 +336,15 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
     in_stock INTEGER DEFAULT 0,
     PRIMARY KEY (country, category)
   )`);
+  // 分类中文名（BOSS 手工设置，优先于内置分类词典；category 为完整分类路径）
+  db.exec(`CREATE TABLE IF NOT EXISTS category_zh (
+    country TEXT NOT NULL,
+    category TEXT NOT NULL,
+    zh TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (country, category)
+  )`);
 })();
 
 // 销售总表的商品资料（标题 / 属性 / 描述 / 分类 / 图片1-9），产品展示优先用总表数据

@@ -602,6 +602,28 @@ function runMasterImportWorker(job, startMsg, workerFile = 'masterImport.js') {
 
 // 从产品展示删除商品（仅 BOSS）：立即从总表数据里删掉这些 SKU（产品展示 / 库存价格下载随即不再出现），
 // 再在子进程里把已保存的总表 xlsx 中对应行删掉、更新行数与分类计数，之后下载或重新导入总表都不会带回这些商品。
+// 分类中文名（仅 BOSS）：给内置词典里没有 / 译得不准的分类设置中文名；zh 留空则恢复默认译名
+router.put('/category-zh/:country', ownerRequired, (req, res) => {
+  const country = resolveCountry(req.params.country);
+  if (!country) return res.status(400).json({ error: '不支持的国家' });
+  const category = String(req.body?.category || '').trim();
+  const zh = String(req.body?.zh || '').trim();
+  if (!category) return res.status(400).json({ error: '缺少分类' });
+  if (zh.length > 50) return res.status(400).json({ error: '中文名最多 50 个字' });
+  if (!db.prepare('SELECT 1 FROM product_category_stats WHERE country = ? AND category = ?').get(country, category)) {
+    return res.status(404).json({ error: '分类不存在' });
+  }
+  if (zh) {
+    db.prepare(`INSERT INTO category_zh (country, category, zh, updated_by) VALUES (?, ?, ?, ?)
+      ON CONFLICT(country, category) DO UPDATE SET zh = excluded.zh, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`)
+      .run(country, category, zh, req.user.username);
+  } else {
+    db.prepare('DELETE FROM category_zh WHERE country = ? AND category = ?').run(country, category);
+  }
+  setAudit(res, { target_name: `${country} ${category}`, summary: zh ? `分类中文名设为「${zh}」` : '分类中文名恢复默认' });
+  res.json({ ok: true });
+});
+
 router.post('/master-delete/:country', ownerRequired, (req, res) => {
   const country = resolveCountry(req.params.country);
   if (!country) return res.status(400).json({ error: '不支持的国家' });
