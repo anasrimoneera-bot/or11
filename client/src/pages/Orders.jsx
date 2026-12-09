@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import ProductLinks, { AmazonLinks, amazonUrl } from '../components/ProductLinks.jsx';
 import api from '../api';
 import EditableAmount from '../components/EditableAmount.jsx';
+import { FX_CURRENCIES, fmtMoney } from '../lib/currency';
 
 const countryCode = { 美国: 'US', 英国: 'GB', 德国: 'DE', 法国: 'FR', 荷兰: 'NL', 意大利: 'IT', 西班牙: 'ES', 波兰: 'PL' };
 const CURRENCY_BY_COUNTRY = { 美国: 'USD', 英国: 'GBP', 德国: 'EUR', 法国: 'EUR', 荷兰: 'EUR', 意大利: 'EUR', 西班牙: 'EUR', 波兰: 'PLN' };
@@ -58,6 +59,7 @@ export default function Orders() {
   const [filters, setFilters] = useState({ status: 'all', country: '', shop: '', q: '', start: '', end: '' });
   const [shops, setShops] = useState([]);
   const [detailId, setDetailId] = useState(null);
+  const [payOrder, setPayOrder] = useState(null);
 
   const load = () => {
     const params = {};
@@ -83,16 +85,10 @@ export default function Orders() {
     try { await api.put(`/orders/${o.id}/status`, { status }); load(); }
     catch (e) { alert(e.response?.data?.error || '修改失败'); }
   };
-  // 分销商自行确认采购：按「采购(¥)」列金额从自己余额扣除（余额不足会提示联系 BOSS 充值）
-  const confirmPurchase = async (o) => {
-    const cny = Number(o.purchase_amount_cny) || 0;
-    if (!(cny > 0)) return alert('该订单采购(¥)金额尚未计算，请联系管理员核对后再确认');
-    if (!confirm(`确认采购订单 ${o.order_no}？\n确认后将向供应商下单，并从你的余额扣除采购(¥)：¥${cny.toFixed(2)}`)) return;
-    try {
-      const { data } = await api.post(`/orders/${o.id}/confirm`);
-      alert(`确认成功，已扣除 ¥${Number(data.deducted).toFixed(2)}`);
-      load();
-    } catch (e) { alert(e.response?.data?.error || '确认失败'); }
+  // 分销商自行确认采购：弹窗自选付款币种——人民币按「采购(¥)」、订单原币按「采购(原币)」扣对应余额
+  const confirmPurchase = (o) => {
+    if (!(Number(o.purchase_amount_cny) > 0)) return alert('该订单采购(¥)金额尚未计算，请联系管理员核对后再确认');
+    setPayOrder(o);
   };
 
   return (
@@ -326,6 +322,7 @@ export default function Orders() {
         </div>
       </div>
 
+      {payOrder && <PayCurrencyModal order={payOrder} onClose={() => setPayOrder(null)} onDone={() => { setPayOrder(null); load(); }} />}
       {detailId && <OrderDetailModal id={detailId} onClose={() => setDetailId(null)} onChanged={load} />}
     </div>
   );
@@ -386,6 +383,7 @@ function OrderDetailModal({ id, onClose, onChanged }) {
                 <div>店铺: <b>{order.shop_name || '-'}</b></div>
                 <div>币别: <b>{currency} ({symbol})</b></div>
                 <div>采购汇率: {rate > 0 ? `1 ${currency} = ${rate.toFixed(4)} CNY` : '-'}</div>
+                {order.paid_currency && <div>实付: <b>{fmtMoney(order.paid_currency, order.paid_amount)}</b>（{order.paid_currency}余额）</div>}
               </div>
 
               {edit && (
@@ -482,6 +480,54 @@ function OrderDetailModal({ id, onClose, onChanged }) {
 
         <div className="border-t p-3 flex justify-end">
           <button onClick={onClose} className="btn btn-ghost border">关闭</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// 确认采购付款弹窗：人民币 或 订单原币（仅 USD/GBP/EUR；外币按「采购(原币)」扣款，币种间不可互换）
+function PayCurrencyModal({ order, onClose, onDone }) {
+  const native = CURRENCY_BY_COUNTRY[order.country];
+  const fxOk = FX_CURRENCIES.includes(native);
+  const [balances, setBalances] = useState(null);
+  const [cur, setCur] = useState('CNY');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get('/balance', { params: { limit: 1 } }).then(r => setBalances(r.data.balances)); }, []);
+  const options = [{ cur: 'CNY', label: '人民币余额', amount: Number(order.purchase_amount_cny) || 0 }];
+  if (fxOk) options.push({ cur: native, label: `${native} 余额（订单原币）`, amount: Number(order.purchase_amount_usd) || 0 });
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/orders/${order.id}/confirm`, { pay_currency: cur });
+      alert(`确认成功，已从${data.currency}余额扣除 ${fmtMoney(data.currency, data.deducted)}`);
+      onDone();
+    } catch (e) { alert(e.response?.data?.error || '确认失败'); setBusy(false); }
+  };
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
+        <div className="font-bold">确认采购订单 {order.order_no}</div>
+        <div className="text-sm text-gray-500">确认后将向供应商下单，并从所选余额扣款。请选择付款方式：</div>
+        <div className="space-y-2">
+          {options.map(op => {
+            const bal = balances?.[op.cur];
+            return (
+              <label key={op.cur} className={`flex items-center gap-3 border rounded-lg p-3 cursor-pointer ${cur === op.cur ? 'border-green-600 bg-green-50' : ''}`}>
+                <input type="radio" checked={cur === op.cur} onChange={() => setCur(op.cur)} />
+                <div className="flex-1">
+                  <div className="font-medium">{op.label}</div>
+                  <div className="text-xs text-gray-500">当前余额：{bal == null ? '…' : fmtMoney(op.cur, bal)}</div>
+                </div>
+                <div className={`font-bold ${bal != null && bal < op.amount ? 'text-red-600' : ''}`}>{fmtMoney(op.cur, op.amount)}</div>
+              </label>
+            );
+          })}
+          {!fxOk && <div className="text-xs text-gray-400">该订单原币为 {native || '未知'}，暂不支持外币付款，只能用人民币。</div>}
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="btn btn-ghost" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? '处理中…' : '确认付款'}</button>
         </div>
       </div>
     </div>

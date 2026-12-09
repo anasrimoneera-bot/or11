@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import api from '../../api';
+import { FX_CURRENCIES, WALLET_CURRENCIES, CURRENCY_LABEL, fmtMoney } from '../../lib/currency';
+
+// 外币余额小字：只列非 0 的币种
+const fxLine = (u) => FX_CURRENCIES.filter(c => u.fx_balances?.[c]).map(c => fmtMoney(c, u.fx_balances[c])).join(' · ');
 
 // 账户有效期显示：不限期 / 剩余 N 天 / 已到期
 export function expiryInfo(expiresAt) {
@@ -40,7 +44,10 @@ export default function AdminUsers() {
                 <div className="font-semibold truncate">{u.display_name || '-'}</div>
                 <div className="text-xs text-gray-500 truncate">{u.email || '-'}</div>
               </div>
-              <div className={`font-semibold whitespace-nowrap ${u.balance < 0 ? 'text-red-600' : 'text-green-600'}`}>¥{(u.balance || 0).toFixed(2)}</div>
+              <div className="text-right">
+                <div className={`font-semibold whitespace-nowrap ${u.balance < 0 ? 'text-red-600' : 'text-green-600'}`}>¥{(u.balance || 0).toFixed(2)}</div>
+                {fxLine(u) && <div className="text-xs text-gray-500 whitespace-nowrap">{fxLine(u)}</div>}
+              </div>
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 mb-2">
               <span>等级：{u.member_level}</span>
@@ -89,7 +96,10 @@ export default function AdminUsers() {
                 <td className="px-3 py-2">{u.email || '-'}</td>
                 <td className="px-3 py-2">{u.member_level}</td>
                 <td className="px-3 py-2 text-right">{u.sku_limit}</td>
-                <td className={`px-3 py-2 text-right font-semibold ${u.balance < 0 ? 'text-red-600' : 'text-green-600'}`}>¥{(u.balance || 0).toFixed(2)}</td>
+                <td className="px-3 py-2 text-right">
+                  <div className={`font-semibold ${u.balance < 0 ? 'text-red-600' : 'text-green-600'}`}>¥{(u.balance || 0).toFixed(2)}</div>
+                  {fxLine(u) && <div className="text-xs text-gray-500 whitespace-nowrap">{fxLine(u)}</div>}
+                </td>
                 <td className={`px-3 py-2 text-xs whitespace-nowrap ${expiryInfo(u.expires_at).cls}`}>{expiryInfo(u.expires_at).text}</td>
                 <td className="px-3 py-2 text-xs">{u.created_at}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -154,19 +164,25 @@ function BalanceModal({ user, onClose, onDone }) {
   const [amount, setAmount] = useState('');
   const [type, setType] = useState('充值');
   const [desc, setDesc] = useState('');
+  const [currency, setCurrency] = useState('CNY');
+  const cur = currency === 'CNY' ? (user.balance || 0) : (user.fx_balances?.[currency] || 0);
   // 余额调整：按输入的正负号直接加减（正数增加、负数减少）；充值 / 退款恒为增加，扣除恒为减少
   const signed = type === '余额调整' ? Number(amount) : Math.abs(Number(amount)) * (type === '扣除' ? -1 : 1);
   const submit = async () => {
     if (!signed || !isFinite(signed)) return alert('请输入有效金额');
     try {
-      await api.post(`/admin/users/${user.id}/balance`, { amount: signed, type, description: desc });
+      await api.post(`/admin/users/${user.id}/balance`, { amount: signed, type, description: desc, currency });
       onDone();
     } catch (e) { alert(e.response?.data?.error || '操作失败'); }
   };
   return (
     <Modal title={`余额操作 - ${user.username}`} onClose={onClose}>
+      <label className="text-sm">币种（各币种余额独立，不可互换）</label>
+      <select className="field mb-2" value={currency} onChange={e => setCurrency(e.target.value)}>
+        {WALLET_CURRENCIES.map(c => <option key={c} value={c}>{CURRENCY_LABEL[c]} ({c})</option>)}
+      </select>
       <div className="bg-blue-50 rounded p-3 mb-3 text-sm">
-        当前余额: <b className="text-blue-600 text-lg">¥{user.balance.toFixed(2)}</b>
+        当前{currency}余额: <b className="text-blue-600 text-lg">{fmtMoney(currency, cur)}</b>
       </div>
       <label className="text-sm">操作类型</label>
       <select className="field mb-2" value={type} onChange={e => setType(e.target.value)}>
@@ -175,12 +191,12 @@ function BalanceModal({ user, onClose, onDone }) {
         <option value="退款">售后退款（增加余额）</option>
         <option value="余额调整">余额调整（正数增加，负数减少）</option>
       </select>
-      <label className="text-sm">金额 (¥){type === '余额调整' && <span className="text-xs text-gray-500 ml-1">可填负数，如 -50</span>}</label>
+      <label className="text-sm">金额 ({currency}){type === '余额调整' && <span className="text-xs text-gray-500 ml-1">可填负数，如 -50</span>}</label>
       <input className="field mb-1" type="number" step="0.01" value={amount} onChange={e => setAmount(e.target.value)}
         placeholder={type === '余额调整' ? '例：100 或 -100' : ''} />
       {signed !== 0 && isFinite(signed) && (
         <div className={`text-xs mb-2 ${signed > 0 ? 'text-green-600' : 'text-red-600'}`}>
-          {signed > 0 ? '+' : '−'}¥{Math.abs(signed).toFixed(2)}，操作后余额 ¥{(user.balance + signed).toFixed(2)}
+          {fmtMoney(currency, signed, true)}，操作后余额 {fmtMoney(currency, cur + signed)}
         </div>
       )}
       <label className="text-sm">描述</label>

@@ -1,5 +1,6 @@
 const express = require('express');
 const db = require('../db');
+const { getBalances } = require('../wallet');
 const { authRequired } = require('../middleware/auth');
 
 const router = express.Router();
@@ -44,6 +45,7 @@ router.get('/', authRequired, (req, res) => {
 
   res.json({
     balance: bal?.balance || 0,
+    balances: getBalances(userId),
     sku_limit: u?.sku_limit || 0,
     member_level: u?.member_level || '一级分销',
     orders_total: orderTotal,

@@ -2,6 +2,7 @@ import { useEffect, useState, lazy, Suspense } from 'react';
 import ProductLinks, { AmazonLinks, amazonUrl } from '../../components/ProductLinks.jsx';
 import api from '../../api';
 import EditableAmount from '../../components/EditableAmount.jsx';
+import { FX_CURRENCIES, fmtMoney } from '../../lib/currency';
 
 const OwnerCols = lazy(() => import('./OwnerColumns.jsx').then(m => ({
   default: ({ kind, order, onChanged, isOwner, sym }) => kind === 'h' ? <m.OrderRealHeader /> : <m.OrderRealCells order={order} onChanged={onChanged} isOwner={isOwner} sym={sym} />
@@ -21,6 +22,20 @@ const statusColor = {
 const COUNTRY_CURRENCY = { 美国: 'USD', 英国: 'GBP', 德国: 'EUR', 法国: 'EUR', 荷兰: 'EUR', 意大利: 'EUR', 西班牙: 'EUR', 波兰: 'PLN' };
 const CURRENCY_SYMBOL = { USD: '$', GBP: '£', EUR: '€', PLN: 'zł' };
 const amazonSym = (country) => CURRENCY_SYMBOL[COUNTRY_CURRENCY[country]] || '$';
+// 付款币种可选项：人民币 + 订单原币（仅 USD/GBP/EUR，波兰 PLN 只能人民币）
+const payCurrencies = (country) => ['CNY', ...(FX_CURRENCIES.includes(COUNTRY_CURRENCY[country]) ? [COUNTRY_CURRENCY[country]] : [])];
+function PayCurrencyRadios({ country, value, onChange }) {
+  return (
+    <div className="flex gap-4 text-sm">
+      {payCurrencies(country).map(c => (
+        <label key={c} className="flex items-center gap-1 cursor-pointer">
+          <input type="radio" checked={value === c} onChange={() => onChange(c)} />
+          {c === 'CNY' ? '人民币余额' : `${c} 余额（订单原币）`}
+        </label>
+      ))}
+    </div>
+  );
+}
 // 12 小时内新确认采购、已转入待发货的订单显示「新」标识（confirmed_at 为 UTC）
 const isNewConfirmed = (o) => o.status === 'pending_shipment' && o.confirmed_at
   && Date.now() - Date.parse(o.confirmed_at.replace(' ', 'T') + 'Z') < 12 * 3600 * 1000;
@@ -37,6 +52,7 @@ export default function AdminOrders() {
   const [users, setUsers] = useState([]);
   const [filters, setFilters] = useState({ status: 'pending_purchase', q: '', start: '', end: '', country: '', user_id: '' });
   const [confirmOrder, setConfirmOrder] = useState(null);
+  const [staffConfirmOrder, setStaffConfirmOrder] = useState(null);
   const [assignOrder, setAssignOrder] = useState(null);
   const [showManual, setShowManual] = useState(false);
   const [detailOrder, setDetailOrder] = useState(null);
@@ -137,19 +153,14 @@ export default function AdminOrders() {
     if (isOwner) return setConfirmOrder(o);
     const cny = Number(o.purchase_amount_cny) || 0;
     if (!(cny > 0)) return alert('该订单采购(¥)金额尚未计算，请联系 BOSS 核对后再确认');
-    if (!confirm(`确认采购订单 ${o.order_no}？\n${o.dropxl_order_id ? '' : '确认后将推送到供应商下单（未对接 API 的国家不推送，需手动下单），'}并从 ${o.display_name || o.username} 的余额扣除采购(¥)：¥${cny.toFixed(2)}`)) return;
-    try {
-      const { data } = await api.post(`/admin/orders/${o.id}/confirm`, {});
-      alert(`确认成功，已扣除 ¥${Number(data.deducted).toFixed(2)}`);
-    } catch (e) { alert(e.response?.data?.error || '确认失败'); }
-    load();
+    setStaffConfirmOrder(o);
   };
 
   const deleteOrder = async (o) => {
     if (!confirm(`确定删除订单 ${o.order_no}？\n若该订单已扣款，将按净扣款金额自动退回分销商余额。\n此操作不可恢复。`)) return;
     try {
       const { data } = await api.delete(`/admin/orders/${o.id}`);
-      if (data?.refunded > 0) alert(`已删除，并退回分销商余额 ¥${data.refunded.toFixed(2)}`);
+      if (data?.refunded) alert(`已删除，并退回分销商余额 ${data.refunded}`);
       load();
     } catch (e) { alert(e.response?.data?.error || '删除失败'); }
   };
@@ -485,7 +496,7 @@ export default function AdminOrders() {
                         && !confirm(`确认将订单 ${o.order_no} 改为「已取消」？\n该订单的采购扣款会自动退回到用户余额。`)) return;
                       try {
                         const { data } = await api.put(`/admin/orders/${o.id}`, { status: v });
-                        if (data?.refunded > 0) alert(`已改为已取消，已退回用户余额 ¥${data.refunded.toFixed(2)}`);
+                        if (data?.refunded) alert(`已改为已取消，已退回用户余额 ${data.refunded}`);
                       } catch (e) { alert(e.response?.data?.error || '修改失败'); }
                       load();
                     }} />
@@ -606,6 +617,9 @@ export default function AdminOrders() {
       {confirmOrder && (
         <ConfirmModal order={confirmOrder} onClose={() => setConfirmOrder(null)} onDone={() => { setConfirmOrder(null); load(); }}
           onPushed={(p) => { setConfirmOrder(c => c && { ...c, ...p }); load(); }} />
+      )}
+      {staffConfirmOrder && (
+        <StaffConfirmModal order={staffConfirmOrder} onClose={() => setStaffConfirmOrder(null)} onDone={() => { setStaffConfirmOrder(null); load(); }} />
       )}
 
       {assignOrder && (
@@ -840,7 +854,7 @@ function ManualOrderModal({ onClose, onDone }) {
   const [f, setF] = useState({
     user_id: '', order_no: '', country: '德国', shop_name: '',
     amazon_amount: '', real_amount_usd: '', markup_pct: '', exchange_rate: '',
-    paypal_rate: '', tracking_no: '', status: 'pending_shipment',
+    paypal_rate: '', tracking_no: '', status: 'pending_shipment', pay_currency: 'CNY',
   });
   const [items, setItems] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -881,6 +895,7 @@ function ManualOrderModal({ onClose, onDone }) {
         paypal_rate: f.paypal_rate === '' ? null : Number(f.paypal_rate),
         tracking_no: f.tracking_no || null,
         status: f.status,
+        pay_currency: payCurrencies(f.country).includes(f.pay_currency) ? f.pay_currency : 'CNY',
         items: items.filter(it => it.sku.trim()).map(it => ({
           sku: it.sku.trim(), product_name: it.product_name,
           quantity: Number(it.quantity) || 1, unit_price: Number(it.unit_price) || 0,
@@ -938,7 +953,10 @@ function ManualOrderModal({ onClose, onDone }) {
             </div>
             <div className="text-sm mt-2 text-gray-700">
               分销商采购价({moCur}) = <b className="text-green-700">{moSym}{displayUsd.toFixed(2)}</b>
-              <span className="text-xs text-gray-500 ml-1">(= 真实 ×(1+加价%)；保存后按采购汇率折成¥并从该分销商余额扣款)</span>
+              <span className="text-xs text-gray-500 ml-1">(= 真实 ×(1+加价%)；人民币付款时按采购汇率折成¥扣款，外币付款按此原币金额扣款)</span>
+            </div>
+            <div className="mt-2">
+              <PayCurrencyRadios country={f.country} value={payCurrencies(f.country).includes(f.pay_currency) ? f.pay_currency : 'CNY'} onChange={c => set('pay_currency', c)} />
             </div>
           </div>
           <div>
@@ -1061,12 +1079,48 @@ function AssignOrderModal({ order, onClose, onDone }) {
 
 // 确认采购弹窗（BOSS/管理员通用）：只显示加价后的采购价，不显示真实采购价/加价%，按系统已算好的金额扣款。
 // 可在此通过 API 重新推送到供应商（已推送过的订单也可再次推送）。
+// 非 BOSS 管理员一键确认：只选付款币种，按订单已算好的「采购(¥)」或「采购(原币)」扣款
+function StaffConfirmModal({ order, onClose, onDone }) {
+  const [payCur, setPayCur] = useState('CNY');
+  const [busy, setBusy] = useState(false);
+  const amt = payCur === 'CNY' ? Number(order.purchase_amount_cny) || 0 : Number(order.purchase_amount_usd) || 0;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/admin/orders/${order.id}/confirm`, { pay_currency: payCur });
+      alert(`确认成功，已从${data.currency}余额扣除 ${fmtMoney(data.currency, data.deducted)}`);
+      onDone();
+    } catch (e) { alert(e.response?.data?.error || '确认失败'); setBusy(false); }
+  };
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl p-6 w-full max-w-md space-y-3">
+        <div className="font-semibold text-lg">确认采购订单 {order.order_no}</div>
+        <div className="text-sm text-gray-600">
+          {order.dropxl_order_id ? '' : '确认后将推送到供应商下单（未对接 API 的国家不推送，需手动下单），'}并从 {order.display_name || order.username} 的所选余额扣款。
+        </div>
+        <PayCurrencyRadios country={order.country} value={payCur} onChange={setPayCur} />
+        <div className="bg-yellow-50 border border-yellow-200 rounded p-3 text-sm flex justify-between">
+          <span>从用户{payCur}余额扣除：</span><b className="text-red-600">{fmtMoney(payCur, amt)}</b>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="btn btn-ghost" onClick={onClose}>取消</button>
+          <button className="btn btn-success" disabled={busy} onClick={submit}>{busy ? '处理中…' : '✓ 确认扣款'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ConfirmModal({ order, onClose, onDone, onPushed }) {
   const [rate, setRate] = useState(order.exchange_rate || 7.2);
   const [refund, setRefund] = useState(0);
   const [note, setNote] = useState('');
+  const [payCur, setPayCur] = useState('CNY');
+  const fx = payCur !== 'CNY';
   const cny = (Number(order.purchase_amount_usd) || 0) * (Number(rate) || 0);
-  const deduct = cny - (Number(refund) || 0);
+  // 外币付款按「采购(原币)」扣对应外币余额，分销补款(¥)不适用
+  const deduct = fx ? (Number(order.purchase_amount_usd) || 0) : cny - (Number(refund) || 0);
   const [pushing, setPushing] = useState(false);
 
   const push = async () => {
@@ -1087,8 +1141,9 @@ function ConfirmModal({ order, onClose, onDone, onPushed }) {
     try {
       await api.post(`/admin/orders/${order.id}/confirm`, {
         exchange_rate: Number(rate),
-        distributor_refund: Number(refund),
+        distributor_refund: fx ? 0 : Number(refund),
         note,
+        pay_currency: payCur,
       });
       onDone();
     } catch (e) { alert(e.response?.data?.error || '操作失败'); }
@@ -1111,14 +1166,20 @@ function ConfirmModal({ order, onClose, onDone, onPushed }) {
         </div>
         <label className="text-sm">汇率 *</label>
         <input className="field mb-2" type="number" step="0.01" value={rate} onChange={e => setRate(e.target.value)} />
-        <label className="text-sm">分销补款 (¥) - 可选</label>
-        <input className="field mb-2" type="number" step="0.01" value={refund} onChange={e => setRefund(e.target.value)} placeholder="给用户的折扣/补贴" />
+        <label className="text-sm">付款币种</label>
+        <div className="mb-2"><PayCurrencyRadios country={order.country} value={payCur} onChange={setPayCur} /></div>
+        {!fx && <>
+          <label className="text-sm">分销补款 (¥) - 可选</label>
+          <input className="field mb-2" type="number" step="0.01" value={refund} onChange={e => setRefund(e.target.value)} placeholder="给用户的折扣/补贴" />
+        </>}
         <label className="text-sm">备注</label>
         <input className="field mb-3" value={note} onChange={e => setNote(e.target.value)} />
         <div className="bg-yellow-50 border border-yellow-200 rounded p-3 mb-4 text-sm">
-          <div className="flex justify-between"><span>采购金额(¥)：</span><b>¥{cny.toFixed(2)}</b></div>
-          <div className="flex justify-between"><span>分销补款(¥)：</span><b>-¥{(Number(refund) || 0).toFixed(2)}</b></div>
-          <div className="flex justify-between border-t mt-1 pt-1"><span>从用户余额扣除：</span><b className="text-red-600">¥{deduct.toFixed(2)}</b></div>
+          {!fx && <>
+            <div className="flex justify-between"><span>采购金额(¥)：</span><b>¥{cny.toFixed(2)}</b></div>
+            <div className="flex justify-between"><span>分销补款(¥)：</span><b>-¥{(Number(refund) || 0).toFixed(2)}</b></div>
+          </>}
+          <div className="flex justify-between border-t mt-1 pt-1"><span>从用户{payCur}余额扣除：</span><b className="text-red-600">{fmtMoney(payCur, deduct)}</b></div>
         </div>
         {!order.dropxl_order_id && <div className="text-xs text-gray-500 -mt-2 mb-3">该订单尚未推送供应商：确认后先推送，推送成功才扣款；推送失败不扣款，订单保持待采购。未对接供应商 API 的国家不推送，直接确认，需导出采购模板手动下单。</div>}
         <div className="flex justify-end gap-2">

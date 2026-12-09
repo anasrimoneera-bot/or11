@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../../api';
+import { fmtMoney } from '../../lib/currency';
 
 const roleSuffix = (u) => (u?.is_owner ? '（BOSS）' : u?.is_admin ? '（管理员）' : '');
 
@@ -22,13 +23,20 @@ export default function AdminFinance() {
   const uname = (r) => `${r.display_name || r.username || '用户#' + r.user_id}${roleSuffix(r)}`;
   const pageCount = Math.max(1, Math.ceil((data.total || 0) / pageSize));
 
-  // 本页合计
-  const t = rows.reduce((a, r) => {
+  // 本页合计：按币种分别合计（各币种不可相加）
+  const byCur = rows.reduce((a, r) => {
+    const c = r.currency || 'CNY';
     const amt = Number(r.amount) || 0;
-    if (amt >= 0) a.inc += amt; else a.dec += amt;
-    a.net += amt;
+    a[c] = a[c] || { inc: 0, dec: 0, net: 0 };
+    if (amt >= 0) a[c].inc += amt; else a[c].dec += amt;
+    a[c].net += amt;
     return a;
-  }, { inc: 0, dec: 0, net: 0 });
+  }, {});
+  const curs = Object.keys(byCur);
+  const netText = curs.map(c => fmtMoney(c, byCur[c].net, true)).join('；');
+  const incText = curs.map(c => fmtMoney(c, byCur[c].inc, true)).join('；');
+  const decText = curs.map(c => fmtMoney(c, byCur[c].dec)).join('；');
+  const netPositive = curs.every(c => byCur[c].net >= 0);
 
   return (
     <div className="space-y-4">
@@ -57,10 +65,10 @@ export default function AdminFinance() {
               <div className="flex items-center justify-between gap-2 mb-1">
                 <span className="text-xs text-gray-700 truncate">{uname(r)}</span>
                 <span className={`font-semibold whitespace-nowrap ${amt >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                  {amt >= 0 ? '+' : ''}¥{amt.toFixed(2)}
+                  {fmtMoney(r.currency, amt, true)}
                 </span>
               </div>
-              <div className="text-xs text-gray-500 mb-0.5">{r.type} · 余额：¥{(Number(r.balance_after) || 0).toFixed(2)}</div>
+              <div className="text-xs text-gray-500 mb-0.5">{r.type} · {r.currency}余额：{fmtMoney(r.currency, r.balance_after)}</div>
               {r.description && <div className="text-xs text-gray-700">{r.description}</div>}
               <div className="text-[11px] text-gray-400 flex justify-between mt-1">
                 <span>{fmt(r.created_at)}</span>
@@ -73,8 +81,8 @@ export default function AdminFinance() {
         {rows.length > 0 && (
           <div className="bg-white rounded-lg shadow p-3 text-xs">
             📊 本页合计 ({rows.length} 条) · 净额{' '}
-            <b className={t.net >= 0 ? 'text-green-700' : 'text-red-600'}>{t.net >= 0 ? '+' : ''}¥{t.net.toFixed(2)}</b>
-            <span className="text-gray-500"> · +¥{t.inc.toFixed(2)} / ¥{t.dec.toFixed(2)}</span>
+            <b className={netPositive ? 'text-green-700' : 'text-red-600'}>{netText}</b>
+            <span className="text-gray-500"> · {incText} / {decText}</span>
           </div>
         )}
       </div>
@@ -101,9 +109,9 @@ export default function AdminFinance() {
                   <td className="px-3 py-2">{uname(r)}</td>
                   <td className="px-3 py-2">{r.type}</td>
                   <td className={`px-3 py-2 text-right font-semibold ${amt >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                    {amt >= 0 ? '+' : ''}¥{amt.toFixed(2)}
+                    {fmtMoney(r.currency, amt, true)}
                   </td>
-                  <td className="px-3 py-2 text-right">¥{(Number(r.balance_after) || 0).toFixed(2)}</td>
+                  <td className="px-3 py-2 text-right">{fmtMoney(r.currency, r.balance_after)} <span className="text-xs text-gray-400">{r.currency}</span></td>
                   <td className="px-3 py-2">{r.description || '-'}</td>
                   <td className="px-3 py-2 font-mono text-xs">{r.related_order || '-'}</td>
                 </tr>
@@ -117,13 +125,13 @@ export default function AdminFinance() {
             <tfoot className="bg-gray-50 border-t-2 font-semibold">
               <tr>
                 <td className="px-3 py-2.5 text-gray-700" colSpan={3}>📊 本页合计 ({rows.length} 条)</td>
-                <td className={`px-3 py-2.5 text-right ${t.net >= 0 ? 'text-green-700' : 'text-red-600'}`}>
-                  {t.net >= 0 ? '+' : ''}¥{t.net.toFixed(2)}
+                <td className={`px-3 py-2.5 text-right ${netPositive ? 'text-green-700' : 'text-red-600'}`}>
+                  {netText}
                 </td>
                 <td className="px-3 py-2.5" colSpan={3}>
                   <span className="text-xs text-gray-500">
-                    本页增加 <b className="text-green-700">+¥{t.inc.toFixed(2)}</b>
-                    {'　'}本页减少 <b className="text-red-600">¥{t.dec.toFixed(2)}</b>
+                    本页增加 <b className="text-green-700">{incText}</b>
+                    {'　'}本页减少 <b className="text-red-600">{decText}</b>
                   </span>
                 </td>
               </tr>

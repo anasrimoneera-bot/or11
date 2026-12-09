@@ -10,6 +10,7 @@ const { audit, setAudit } = require('../middleware/audit');
 const { pushOrderToSupplier, ensurePushed, withUserLock } = require('../supplierPush');
 const { attachOrderSkus } = require('../orderSkus');
 const { refundOrderBalance } = require('../orderRefund');
+const wallet = require('../wallet');
 
 const router = express.Router();
 router.use(authRequired, adminRequired, audit);
@@ -62,6 +63,13 @@ router.get('/users', (req, res) => {
     ${where}
     ORDER BY u.created_at DESC
   `).all();
+  // 外币余额（USD/GBP/EUR）附到每个用户：fx_balances = { USD, GBP, EUR }
+  const fx = new Map();
+  for (const r of db.prepare('SELECT user_id, currency, balance FROM user_fx_balance').all()) {
+    if (!fx.has(r.user_id)) fx.set(r.user_id, {});
+    fx.get(r.user_id)[r.currency] = r.balance;
+  }
+  for (const r of rows) r.fx_balances = { USD: 0, GBP: 0, EUR: 0, ...(fx.get(r.id) || {}) };
   res.json(rows);
 });
 
@@ -258,6 +266,8 @@ router.delete('/users/:id', ownerRequired, (req, res) => {
   }
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM user_balance WHERE user_id = ?').run(u.id);
+    db.prepare('DELETE FROM user_fx_balance WHERE user_id = ?').run(u.id);
+    db.prepare('DELETE FROM recharge_requests WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM balance_records WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   });
@@ -285,32 +295,102 @@ router.post('/users/:id/reset-password', (req, res) => {
 });
 
 // ============ 用户余额管理（仅 BOSS 手动充值/扣款）============
+// currency：CNY（默认）/ USD / GBP / EUR，各币种余额独立
 router.post('/users/:id/balance', ownerRequired, (req, res) => {
   const { amount, type, description } = req.body || {};
+  const currency = String(req.body?.currency || 'CNY').toUpperCase();
+  if (!wallet.WALLET_CURRENCIES.includes(currency)) return res.status(400).json({ error: '币种只支持 CNY / USD / GBP / EUR' });
   const amt = Number(amount);
   if (!amt || !isFinite(amt)) return res.status(400).json({ error: '请输入有效金额' });
   const userId = Number(req.params.id);
   const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(userId);
   const t = type || (amt > 0 ? '充值' : '扣除');
   const tx = db.transaction(() => {
-    const bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(userId);
-    if (!bal) db.prepare('INSERT INTO user_balance (user_id, balance) VALUES (?, 0)').run(userId);
-    const cur = bal?.balance || 0;
-    const newBal = cur + amt;
-    db.prepare('UPDATE user_balance SET balance = ? WHERE user_id = ?').run(newBal, userId);
-    db.prepare(`
-      INSERT INTO balance_records (user_id, type, amount, balance_after, description)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(userId, t, amt, newBal, description || `管理员${t}: ${amt > 0 ? '+' : '-'}¥${Math.abs(amt).toFixed(2)}`);
+    const cur = wallet.getBalance(userId, currency);
+    const newBal = wallet.changeBalance(userId, currency, amt, t,
+      description || `管理员${t}: ${amt > 0 ? '+' : '-'}${wallet.fmt(currency, amt)}`);
     return { newBal, cur };
   });
   const { newBal, cur } = tx();
   setAudit(res, {
     target_id: userId,
     target_name: u ? `${u.display_name || ''}（${u.username}）` : null,
-    summary: `${t}: ${amt > 0 ? '+' : '-'}¥${Math.abs(amt).toFixed(2)}  余额: ¥${cur.toFixed(2)} → ¥${newBal.toFixed(2)}${description ? ' - ' + description : ''}`,
+    summary: `${t}(${currency}): ${amt > 0 ? '+' : '-'}${wallet.fmt(currency, amt)}  余额: ${wallet.fmt(currency, cur)} → ${wallet.fmt(currency, newBal)}${description ? ' - ' + description : ''}`,
+  });
+  res.json({ ok: true, balance: newBal, currency });
+});
+
+// ============ 充值审核（仅 BOSS）：分销商提交回单 → 核对到账 → 通过即入账对应币种余额 ============
+router.get('/recharges', ownerRequired, (req, res) => {
+  const { status = 'pending', limit = 50, offset = 0 } = req.query;
+  const conds = [];
+  const args = [];
+  if (status !== 'all') { conds.push('r.status = ?'); args.push(status); }
+  const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+  const rows = db.prepare(`
+    SELECT r.id, r.user_id, u.username, u.display_name, r.currency, r.amount, r.txn_ref, r.note,
+           r.receipt_name, r.receipt_mimetype, r.status, r.review_note, r.reviewed_at, r.created_at,
+           rv.display_name AS reviewer_name
+    FROM recharge_requests r
+    JOIN users u ON u.id = r.user_id
+    LEFT JOIN users rv ON rv.id = r.reviewed_by
+    ${where}
+    ORDER BY r.id DESC LIMIT ? OFFSET ?
+  `).all(...args, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
+  const total = db.prepare(`SELECT COUNT(*) AS c FROM recharge_requests r ${where}`).get(...args).c;
+  const pending = db.prepare("SELECT COUNT(*) AS c FROM recharge_requests WHERE status = 'pending'").get().c;
+  res.json({ rows, total, pending });
+});
+
+// 通过：按申请币种入账。amount 可选——实际到账与申请金额不符（如手续费）时 BOSS 按实收填写
+router.post('/recharges/:id/approve', ownerRequired, (req, res) => {
+  const r = db.prepare('SELECT * FROM recharge_requests WHERE id = ?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: '充值申请不存在' });
+  const amt = req.body?.amount == null || req.body.amount === '' ? r.amount : Math.round(Number(req.body.amount) * 100) / 100;
+  if (!(amt > 0)) return res.status(400).json({ error: '请输入有效的入账金额' });
+  const reviewNote = String(req.body?.review_note || '').trim().slice(0, 300) || null;
+  const channel = r.currency === 'CNY' ? '银行卡' : '万里汇';
+  let newBal;
+  try {
+    db.transaction(() => {
+      // 条件更新防并发重复入账：只有仍是 pending 的申请才能通过
+      const upd = db.prepare(`
+        UPDATE recharge_requests SET status = 'approved', amount = ?, review_note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending'
+      `).run(amt, reviewNote, req.user.id, r.id);
+      if (!upd.changes) throw Object.assign(new Error('该申请已处理，请刷新'), { status: 409 });
+      newBal = wallet.changeBalance(r.user_id, r.currency, amt, '充值',
+        `${channel}充值（申请#${r.id}${r.txn_ref ? '，流水号 ' + r.txn_ref : ''}）${amt !== r.amount ? `，申请 ${wallet.fmt(r.currency, r.amount)} 实收 ${wallet.fmt(r.currency, amt)}` : ''}`);
+    })();
+  } catch (e) {
+    return res.status(e.status || 500).json({ error: e.message });
+  }
+  const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(r.user_id);
+  setAudit(res, {
+    target_id: r.user_id,
+    target_name: u ? `${u.display_name || ''}（${u.username}）` : null,
+    summary: `通过充值申请#${r.id}：${r.currency} +${wallet.fmt(r.currency, amt)}，余额 → ${wallet.fmt(r.currency, newBal)}`,
   });
   res.json({ ok: true, balance: newBal });
+});
+
+router.post('/recharges/:id/reject', ownerRequired, (req, res) => {
+  const reason = String(req.body?.reason || '').trim().slice(0, 300);
+  if (!reason) return res.status(400).json({ error: '请填写驳回原因' });
+  const r = db.prepare('SELECT id, user_id, currency, amount FROM recharge_requests WHERE id = ?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: '充值申请不存在' });
+  const upd = db.prepare(`
+    UPDATE recharge_requests SET status = 'rejected', review_note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status = 'pending'
+  `).run(reason, req.user.id, r.id);
+  if (!upd.changes) return res.status(409).json({ error: '该申请已处理，请刷新' });
+  const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(r.user_id);
+  setAudit(res, {
+    target_id: r.user_id,
+    target_name: u ? `${u.display_name || ''}（${u.username}）` : null,
+    summary: `驳回充值申请#${r.id}（${wallet.fmt(r.currency, r.amount)}）：${reason}`,
+  });
+  res.json({ ok: true });
 });
 
 router.get('/users/:id/balance-records', (req, res) => {
@@ -331,7 +411,7 @@ router.get('/finance/records', permRequired('finance'), (req, res) => {
   const off = Number(offset) || 0;
   const rows = db.prepare(`
     SELECT r.id, r.user_id, u.username, u.display_name, u.is_admin, u.is_owner,
-           r.type, r.amount, r.balance_after, r.description, r.related_order, r.created_at
+           r.type, r.amount, r.balance_after, r.currency, r.description, r.related_order, r.created_at
     FROM balance_records r
     LEFT JOIN users u ON u.id = r.user_id
     ${where}
@@ -422,40 +502,40 @@ router.post('/orders/:id/confirm', async (req, res) => {
     }
   }
 
-  const deduct = displayCny - refund;
+  // 付款币种：CNY（默认）或订单原币（USD/GBP/EUR，按「采购(原币)」扣对应外币余额，不可互换）
+  let payCur;
+  try { payCur = wallet.resolvePayCurrency(order.country, req.body?.pay_currency); }
+  catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  // 分销商退回额以人民币计，外币付款不做换算
+  if (payCur !== 'CNY' && refund) return res.status(400).json({ error: '外币付款不支持分销商退回额，请改为人民币付款或将退回额置 0' });
+  const deduct = Math.round((payCur === 'CNY' ? displayCny - refund : displayUsd) * 100) / 100;
+  if (payCur !== 'CNY' && !(deduct > 0)) return res.status(400).json({ error: '该订单采购(原币)金额为 0，无法用外币付款' });
 
   // 确认采购只从用户余额扣款，不自动充值：余额须由 BOSS 在「用户管理」手动充值。
   // 管理员/BOSS 账号名下的订单允许透支（同手工新增订单），分销商余额不足则拦截。
   // 余额检查通过后先推送供应商（未推送过的订单），推送成功才扣款；推送失败不扣款、订单保持待采购。
   const orderUser = db.prepare('SELECT is_admin, is_owner FROM users WHERE id = ?').get(order.user_id);
   const allowOverdraft = !!(orderUser && (orderUser.is_admin || orderUser.is_owner));
-  let bal;
   const tx = db.transaction(() => {
     const st = db.prepare('SELECT status FROM purchase_orders WHERE id = ?').get(order.id);
     if (st?.status !== 'pending_purchase') throw Object.assign(new Error('订单状态已变化，请刷新后重试'), { status: 409 });
-    if (!bal) db.prepare('INSERT OR IGNORE INTO user_balance (user_id, balance) VALUES (?, 0)').run(order.user_id);
-    // 按采购金额扣款（扣除额可含分销商退回额）
-    const newBal = (bal?.balance || 0) - deduct;
-    db.prepare('UPDATE user_balance SET balance = ? WHERE user_id = ?').run(newBal, order.user_id);
-    db.prepare(`
-      INSERT INTO balance_records (user_id, type, amount, balance_after, description, related_order)
-      VALUES (?, '扣除', ?, ?, ?, ?)
-    `).run(order.user_id, -deduct, newBal, `订单采购 - ${order.order_no}${note ? ' (' + note + ')' : ''}`, order.order_no);
+    // 按采购金额扣款（人民币扣除额可含分销商退回额）
+    wallet.changeBalance(order.user_id, payCur, -deduct, '扣除', `订单采购 - ${order.order_no}${note ? ' (' + note + ')' : ''}`, order.order_no);
 
     db.prepare(`
       UPDATE purchase_orders
       SET real_amount_usd = ?, markup_pct = ?, purchase_amount_usd = ?, exchange_rate = ?,
-          purchase_amount_cny = ?, distributor_refund = ?,
+          purchase_amount_cny = ?, distributor_refund = ?, paid_currency = ?, paid_amount = ?,
           status = 'pending_shipment', confirmed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(realUsd, markup, displayUsd, rate, displayCny, refund, order.id);
+    `).run(realUsd, markup, displayUsd, rate, displayCny, refund, payCur, deduct, order.id);
   });
   try {
     await withUserLock(order.user_id, async () => {
       const checkBalance = () => {
-        bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(order.user_id);
-        if (!allowOverdraft && (bal?.balance || 0) < deduct) {
-          throw Object.assign(new Error(`用户余额不足，需要 ¥${deduct.toFixed(2)}，当前 ¥${(bal?.balance || 0).toFixed(2)}，请先由 BOSS 为该用户充值`), { status: 400 });
+        const bal = wallet.getBalance(order.user_id, payCur);
+        if (!allowOverdraft && bal < deduct) {
+          throw Object.assign(new Error(`用户${payCur}余额不足，需要 ${wallet.fmt(payCur, deduct)}，当前 ${wallet.fmt(payCur, bal)}，请先为该用户充值`), { status: 400 });
         }
       };
       const fresh = db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(order.id);
@@ -474,13 +554,13 @@ router.post('/orders/:id/confirm', async (req, res) => {
     target_id: order.id,
     target_name: `${order.order_no} - ${u ? u.display_name || u.username : ''}`,
     summary: isOwner
-      ? `确认订单 ${order.order_no}：真实价 $${realUsd.toFixed(2)} × (1+${markup}%) × ${rate} = ¥${displayCny.toFixed(2)}，扣款 ¥${deduct.toFixed(2)}`
-      : `确认订单 ${order.order_no}：扣款 ¥${deduct.toFixed(2)}`,
+      ? `确认订单 ${order.order_no}：真实价 $${realUsd.toFixed(2)} × (1+${markup}%) × ${rate} = ¥${displayCny.toFixed(2)}，扣款 ${wallet.fmt(payCur, deduct)}`
+      : `确认订单 ${order.order_no}：扣款 ${wallet.fmt(payCur, deduct)}`,
   });
   if (isOwner) {
-    res.json({ ok: true, real_usd: realUsd, display_usd: displayUsd, deducted: deduct, profit_cny: deduct - (realUsd * rate) });
+    res.json({ ok: true, real_usd: realUsd, display_usd: displayUsd, deducted: deduct, currency: payCur, profit_cny: (displayCny - refund) - (realUsd * rate) });
   } else {
-    res.json({ ok: true, deducted: deduct });
+    res.json({ ok: true, deducted: deduct, currency: payCur });
   }
 });
 
@@ -503,10 +583,10 @@ router.post('/test-dropxl', ownerRequired, async (req, res) => {
 router.post('/orders/:id/reject', (req, res) => {
   const { reason } = req.body || {};
   const order = db.prepare('SELECT id, user_id, order_no FROM purchase_orders WHERE id = ?').get(req.params.id);
-  let refunded = 0;
+  let refunded = '';
   db.transaction(() => {
     const r = db.prepare(`UPDATE purchase_orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending_purchase'`).run(req.params.id);
-    if (r.changes && order) refunded = refundOrderBalance(order, '订单取消退款');
+    if (r.changes && order) refunded = wallet.fmtMulti(refundOrderBalance(order, '订单取消退款'));
   })();
   res.json({ ok: true, refunded });
 });
@@ -699,7 +779,12 @@ router.post('/orders/manual', (req, res) => {
   const displayUsd = realUsd * (1 + markup / 100);
   const displayCny = displayUsd * rate;
   const refund = Number(distributor_refund) || 0;
-  const deduct = displayCny - refund;
+  // 付款币种：CNY（默认）或订单原币；外币按「采购(原币)」扣款，退回额（人民币计）不做换算
+  let payCur;
+  try { payCur = wallet.resolvePayCurrency(country, req.body?.pay_currency); }
+  catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  if (payCur !== 'CNY' && refund) return res.status(400).json({ error: '外币付款不支持分销商退回额，请改为人民币付款或将退回额置 0' });
+  const deduct = Math.round((payCur === 'CNY' ? displayCny - refund : displayUsd) * 100) / 100;
   const ppRate = (paypal_rate === '' || paypal_rate == null) ? null : Number(paypal_rate);
   if (ppRate != null && (!isFinite(ppRate) || ppRate <= 0)) return res.status(400).json({ error: 'PayPal 汇率必须是正数' });
 
@@ -713,10 +798,10 @@ router.post('/orders/manual', (req, res) => {
   const VALID = ['pending_purchase', 'pending_shipment', 'shipped', 'completed', 'cancelled', 'refunded'];
   const st = VALID.includes(status) ? status : 'pending_shipment';
 
-  const bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(uid);
+  const bal = wallet.getBalance(uid, payCur);
   const allowOverdraft = !!(target.is_admin || target.is_owner);
-  if (!allowOverdraft && (bal?.balance || 0) < deduct) {
-    return res.status(400).json({ error: `用户余额不足，需要 ¥${deduct.toFixed(2)}，当前 ¥${(bal?.balance || 0).toFixed(2)}` });
+  if (!allowOverdraft && bal < deduct) {
+    return res.status(400).json({ error: `用户${payCur}余额不足，需要 ${wallet.fmt(payCur, deduct)}，当前 ${wallet.fmt(payCur, bal)}` });
   }
 
   let newId;
@@ -726,12 +811,12 @@ router.post('/orders/manual', (req, res) => {
         (user_id, order_no, customer_ref, shop_name, country,
          amazon_amount, amazon_rate_locked,
          real_amount_usd, purchase_amount_usd, purchase_amount_cny, exchange_rate, markup_pct, paypal_rate,
-         distributor_refund, tracking_no, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         distributor_refund, tracking_no, status, paid_currency, paid_amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(uid, orderNo, orderNo, shop_name || null, country,
       amzAmt, amazonRateLocked,
       realUsd, displayUsd, displayCny, rate, markup, ppRate,
-      refund, tracking_no || null, st);
+      refund, tracking_no || null, st, payCur, deduct);
     newId = info.lastInsertRowid;
 
     const insItem = db.prepare('INSERT INTO purchase_order_items (order_id, sku, product_name, quantity, unit_price) VALUES (?, ?, ?, ?, ?)');
@@ -740,19 +825,13 @@ router.post('/orders/manual', (req, res) => {
       insItem.run(newId, String(it.sku).trim(), it.product_name || '', Math.round(Number(it.quantity) || 1), Number(it.unit_price) || 0);
     }
 
-    if (!bal) db.prepare('INSERT OR IGNORE INTO user_balance (user_id, balance) VALUES (?, 0)').run(uid);
-    const newBal = (bal?.balance || 0) - deduct;
-    db.prepare('UPDATE user_balance SET balance = ? WHERE user_id = ?').run(newBal, uid);
-    db.prepare(`
-      INSERT INTO balance_records (user_id, type, amount, balance_after, description, related_order)
-      VALUES (?, '扣除', ?, ?, ?, ?)
-    `).run(uid, -deduct, newBal, `手工录入订单采购 - ${orderNo}`, orderNo);
+    wallet.changeBalance(uid, payCur, -deduct, '扣除', `手工录入订单采购 - ${orderNo}`, orderNo);
   });
   tx();
 
   setAudit(res, {
     target_id: String(newId), target_name: orderNo,
-    summary: `手工新增订单 ${orderNo}：真实 $${realUsd.toFixed(2)} ×(1+${markup}%)×${rate.toFixed(4)} = ¥${displayCny.toFixed(2)}，扣款 ¥${deduct.toFixed(2)}`,
+    summary: `手工新增订单 ${orderNo}：真实 $${realUsd.toFixed(2)} ×(1+${markup}%)×${rate.toFixed(4)} = ¥${displayCny.toFixed(2)}，扣款 ${wallet.fmt(payCur, deduct)}`,
   });
   res.json({ ok: true, id: newId });
 });
@@ -782,7 +861,7 @@ router.put('/orders/:id', (req, res) => {
   }
 
   const prev = db.prepare('SELECT id, user_id, order_no, status FROM purchase_orders WHERE id = ?').get(req.params.id);
-  let refunded = 0;
+  let refunded = '';
   db.transaction(() => {
     db.prepare(`
       UPDATE purchase_orders
@@ -797,11 +876,11 @@ router.put('/orders/:id', (req, res) => {
       WHERE id = ?
     `).run(status, tracking_no, carrier, amazonAmt, amazonTax, shipFee, updateRateFlag ? 1 : 0, rateLocked, req.params.id);
     // 改为「已取消」时，自动退回该订单的采购扣款到用户余额
-    if (status === 'cancelled' && prev && prev.status !== 'cancelled') refunded = refundOrderBalance(prev, '订单取消退款');
+    if (status === 'cancelled' && prev && prev.status !== 'cancelled') refunded = wallet.fmtMulti(refundOrderBalance(prev, '订单取消退款'));
   })();
   // 填写了跟踪号的待发货订单自动转为已发货（本次显式改状态时以管理员选择为准）
   if (tracking_no && !status) db.prepare("UPDATE purchase_orders SET status = 'shipped' WHERE id = ? AND status = 'pending_shipment' AND COALESCE(tracking_no, '') <> ''").run(req.params.id);
-  if (refunded > 0) setAudit(res, { target_id: String(prev.id), target_name: prev.order_no, summary: `订单 ${prev.order_no} 改为已取消，退回用户余额 ¥${refunded.toFixed(2)}` });
+  if (refunded) setAudit(res, { target_id: String(prev.id), target_name: prev.order_no, summary: `订单 ${prev.order_no} 改为已取消，退回用户余额 ${refunded}` });
   res.json({ ok: true, refunded });
 });
 
@@ -853,16 +932,16 @@ router.delete('/orders/:id', (req, res) => {
   const order = db.prepare('SELECT id, user_id, order_no FROM purchase_orders WHERE id = ?').get(req.params.id);
   if (!order) return res.status(404).json({ error: '订单不存在' });
 
-  let refund = 0;
+  let refund = '';
   db.transaction(() => {
-    refund = refundOrderBalance(order, '订单删除退款');
+    refund = wallet.fmtMulti(refundOrderBalance(order, '订单删除退款'));
     db.prepare('DELETE FROM purchase_order_items WHERE order_id = ?').run(order.id);
     db.prepare('DELETE FROM purchase_orders WHERE id = ?').run(order.id);
   })();
 
   setAudit(res, {
     target_id: String(order.id), target_name: order.order_no,
-    summary: `删除订单 ${order.order_no}${refund > 0 ? `，退回分销商余额 ¥${refund.toFixed(2)}` : '（无需退款）'}`,
+    summary: `删除订单 ${order.order_no}${refund ? `，退回分销商余额 ${refund}` : '（无需退款）'}`,
   });
   res.json({ ok: true, refunded: refund });
 });
@@ -1121,7 +1200,8 @@ router.get('/aftersales/:id', (req, res) => {
   const messages = db.prepare('SELECT * FROM aftersales_messages WHERE ticket_id = ? ORDER BY created_at ASC').all(t.id)
     .map(m => ({ ...m, mine: !!m.is_admin && m.author === req.user.username }));
   const attachments = db.prepare('SELECT id, message_id, original_name, mimetype, size, created_at FROM aftersales_attachments WHERE ticket_id = ?').all(t.id);
-  res.json({ ...t, messages, attachments });
+  // pay_currency：关联订单的付款币种，售后退款按此币种原路退回
+  res.json({ ...t, pay_currency: refundCurrencyOf(t), messages, attachments });
 });
 
 // 管理员/BOSS 代用户提交售后工单（客服代提、历史订单补录）
@@ -1218,32 +1298,35 @@ router.post('/aftersales/:id/messages/:mid/recall', (req, res) => {
   res.json({ ok: true });
 });
 
-// 管理员处理售后退款：直接给用户加余额并标记工单已完成
+// 管理员处理售后退款：直接给用户加余额并标记工单已完成。
+// 按关联订单的实际付款币种原路退回（外币付的退到该外币余额），金额以该币种填写；无关联/旧订单按人民币。
 router.post('/aftersales/:id/refund', (req, res) => {
   const { amount, description } = req.body || {};
   const amt = Number(amount);
   if (!amt || amt <= 0) return res.status(400).json({ error: '请输入退款金额' });
   const t = db.prepare('SELECT * FROM aftersales_tickets WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: '工单不存在' });
+  const cur = refundCurrencyOf(t);
 
   const tx = db.transaction(() => {
-    const bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(t.user_id);
-    const newBal = (bal?.balance || 0) + amt;
-    db.prepare('UPDATE user_balance SET balance = ? WHERE user_id = ?').run(newBal, t.user_id);
-    db.prepare(`
-      INSERT INTO balance_records (user_id, type, amount, balance_after, description, related_order)
-      VALUES (?, '退款', ?, ?, ?, ?)
-    `).run(t.user_id, amt, newBal, description || `订单退款: ${t.order_no}`, t.order_no);
-
+    wallet.changeBalance(t.user_id, cur, amt, '退款', description || `订单退款: ${t.order_no}`, t.order_no);
     db.prepare(`
       UPDATE aftersales_tickets
-      SET status = 'completed', refund_amount = ?, updated_at = CURRENT_TIMESTAMP
+      SET status = 'completed', refund_amount = ?, refund_currency = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(amt, t.id);
+    `).run(amt, cur, t.id);
   });
   tx();
-  res.json({ ok: true });
+  res.json({ ok: true, currency: cur });
 });
+
+// 售后工单关联订单的付款币种（找不到订单或旧订单未记录时为 CNY）
+function refundCurrencyOf(t) {
+  const o = t.order_id
+    ? db.prepare('SELECT paid_currency FROM purchase_orders WHERE id = ?').get(t.order_id)
+    : (t.order_no ? db.prepare('SELECT paid_currency FROM purchase_orders WHERE order_no = ?').get(t.order_no) : null);
+  return o?.paid_currency || 'CNY';
+}
 
 // ============ 导出 DropXL 采购模板 ============
 const XLSX_LIB = require('xlsx');

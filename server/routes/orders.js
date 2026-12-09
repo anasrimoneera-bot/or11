@@ -4,6 +4,7 @@ const db = require('../db');
 const { vatFactor } = require('../vat');
 const { attachOrderSkus } = require('../orderSkus');
 const { refundOrderBalance } = require('../orderRefund');
+const wallet = require('../wallet');
 const { authRequired } = require('../middleware/auth');
 const { ensurePushed, withUserLock } = require('../supplierPush');
 
@@ -43,7 +44,7 @@ router.get('/', authRequired, (req, res) => {
   const rows = db.prepare(`
     SELECT id, user_id, order_no, customer_ref, shop_name, country,
            amazon_amount, amazon_tax_amount, shipping_fee, amazon_rate_locked,
-           purchase_amount_usd, purchase_amount_cny, exchange_rate,
+           purchase_amount_usd, purchase_amount_cny, exchange_rate, paid_currency, paid_amount,
            distributor_refund, tracking_no, shipping_carrier, status,
            created_at, updated_at, confirmed_at
     FROM purchase_orders ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?
@@ -71,7 +72,7 @@ router.get('/:id', authRequired, (req, res) => {
   const row = db.prepare(`
     SELECT id, user_id, order_no, customer_ref, shop_name, country,
            amazon_amount, amazon_tax_amount, shipping_fee, amazon_rate_locked,
-           purchase_amount_usd, purchase_amount_cny, exchange_rate,
+           purchase_amount_usd, purchase_amount_cny, exchange_rate, paid_currency, paid_amount,
            distributor_refund, tracking_no, shipping_carrier, status,
            created_at, updated_at, confirmed_at
     FROM purchase_orders WHERE id = ? AND user_id = ?
@@ -227,41 +228,40 @@ router.put('/:id/shipping', authRequired, (req, res) => {
   res.json({ ok: true });
 });
 
-// 分销商自己确认采购：按订单已记录的「采购(¥)」金额（列表所见金额）从自己余额扣款，
-// 余额不足则拦截（需 BOSS 先手动充值）。分销商不能改汇率/价格，也不返回真实采购价。
+// 分销商自己确认采购：自选付款币种——
+//   CNY：按订单已记录的「采购(¥)」金额（列表所见金额）从人民币余额扣款；
+//   订单原币（USD/GBP/EUR，须与订单国家币种一致）：按「采购(原币)」金额从该外币余额扣款，币种间不可互换。
+// 余额不足则拦截（需 BOSS 先充值/审核充值）。分销商不能改汇率/价格，也不返回真实采购价。
 // 余额检查通过后先推送供应商（未推送过的订单），推送成功才扣款；推送失败不扣款、订单保持待采购。
 router.post('/:id/confirm', authRequired, async (req, res) => {
   const o = db.prepare(`
-    SELECT id, order_no, status, purchase_amount_cny
+    SELECT id, order_no, status, country, purchase_amount_cny, purchase_amount_usd
     FROM purchase_orders WHERE id = ? AND user_id = ?
   `).get(req.params.id, req.user.id);
   if (!o) return res.status(404).json({ error: '订单不存在或不属于你' });
   if (o.status !== 'pending_purchase') return res.status(400).json({ error: '只有「待采购」订单可以确认采购' });
 
-  const cny = Number(o.purchase_amount_cny) || 0;
-  if (!(cny > 0)) return res.status(400).json({ error: '该订单采购(¥)金额尚未计算，请联系管理员核对后再确认' });
+  let cur;
+  try { cur = wallet.resolvePayCurrency(o.country, req.body?.pay_currency); }
+  catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  const amt = Math.round((Number(cur === 'CNY' ? o.purchase_amount_cny : o.purchase_amount_usd) || 0) * 100) / 100;
+  if (!(amt > 0)) return res.status(400).json({ error: `该订单采购(${cur === 'CNY' ? '¥' : '原币'})金额尚未计算，请联系管理员核对后再确认` });
 
-  let bal;
   // 管理员/BOSS 账号自己名下的订单允许透支（同管理员端确认采购）
   const checkBalance = () => {
-    bal = db.prepare('SELECT balance FROM user_balance WHERE user_id = ?').get(req.user.id);
-    if (!req.user.is_admin && (bal?.balance || 0) < cny) {
-      throw Object.assign(new Error(`余额不足，需要 ¥${cny.toFixed(2)}，当前 ¥${(bal?.balance || 0).toFixed(2)}，请联系 BOSS 充值`), { status: 400 });
+    const bal = wallet.getBalance(req.user.id, cur);
+    if (!req.user.is_admin && bal < amt) {
+      throw Object.assign(new Error(`${cur}余额不足，需要 ${wallet.fmt(cur, amt)}，当前 ${wallet.fmt(cur, bal)}，请先充值`), { status: 400 });
     }
   };
   const tx = db.transaction(() => {
     const st = db.prepare('SELECT status FROM purchase_orders WHERE id = ?').get(o.id);
     if (st?.status !== 'pending_purchase') throw Object.assign(new Error('订单状态已变化，请刷新后重试'), { status: 409 });
-    if (!bal) db.prepare('INSERT OR IGNORE INTO user_balance (user_id, balance) VALUES (?, 0)').run(req.user.id);
-    const newBal = (bal?.balance || 0) - cny;
-    db.prepare('UPDATE user_balance SET balance = ? WHERE user_id = ?').run(newBal, req.user.id);
+    wallet.changeBalance(req.user.id, cur, -amt, '扣除', `订单采购 - ${o.order_no}（用户自行确认）`, o.order_no);
     db.prepare(`
-      INSERT INTO balance_records (user_id, type, amount, balance_after, description, related_order)
-      VALUES (?, '扣除', ?, ?, ?, ?)
-    `).run(req.user.id, -cny, newBal, `订单采购 - ${o.order_no}（用户自行确认）`, o.order_no);
-    db.prepare(`
-      UPDATE purchase_orders SET status = 'pending_shipment', confirmed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-    `).run(o.id);
+      UPDATE purchase_orders SET status = 'pending_shipment', paid_currency = ?, paid_amount = ?,
+        confirmed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+    `).run(cur, amt, o.id);
   });
   try {
     await withUserLock(req.user.id, async () => {
@@ -275,7 +275,7 @@ router.post('/:id/confirm', authRequired, async (req, res) => {
   } catch (e) {
     return res.status(e.status || 502).json({ error: e.message });
   }
-  res.json({ ok: true, deducted: cny });
+  res.json({ ok: true, deducted: amt, currency: cur });
 });
 
 // 注意：DropXL 同步功能已下放到管理后台 (POST /api/admin/orders/sync)，
