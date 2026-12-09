@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
-// 订单里各 SKU 的商品主图缩略图（order.sku_images：[{ sku, url }]），点击放大查看；多图可左右切换
+// 订单里各 SKU 的商品主图缩略图（order.sku_images：[{ sku, url }]），点击放大查看、再点一下关闭；多图可左右切换
 export default function SkuThumbs({ order, size = 'w-12 h-12', max = 3 }) {
   const imgs = order.sku_images || [];
   const [open, setOpen] = useState(null); // 当前放大的图片下标
@@ -38,18 +39,21 @@ function Lightbox({ imgs, index, onIndex, onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   });
   const im = imgs[index];
-  return (
-    <div className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4" onClick={e => { e.stopPropagation(); onClose(); }}>
-      <div className="relative max-w-[90vw]" onClick={e => e.stopPropagation()}>
-        <img src={im.url} alt={im.sku} className="max-w-[90vw] max-h-[80vh] object-contain bg-white rounded shadow-2xl" />
+  // 挂到 body 上：缩略图在表格的吸附列（sticky）里，直接渲染会被其他行的吸附列盖住
+  // 点大图或背景任意处都关闭；只有左右切换按钮不关闭
+  return createPortal(
+    <div className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4 cursor-zoom-out" onClick={e => { e.stopPropagation(); onClose(); }}>
+      <div className="relative max-w-[90vw]">
+        <img src={im.url} alt={im.sku} title="点击关闭" className="max-w-[90vw] max-h-[80vh] object-contain bg-white rounded shadow-2xl" />
         <div className="text-center text-white text-sm mt-2 font-mono">SKU {im.sku}{n > 1 ? `（${index + 1}/${n}）` : ''}</div>
         <button type="button" onClick={onClose} title="关闭 (Esc)"
           className="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-white text-gray-700 shadow text-lg leading-none">×</button>
         {n > 1 && <>
-          <button type="button" onClick={() => go(-1)} className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/80 hover:bg-white text-xl">‹</button>
-          <button type="button" onClick={() => go(1)} className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/80 hover:bg-white text-xl">›</button>
+          <button type="button" onClick={e => { e.stopPropagation(); go(-1); }} className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/80 hover:bg-white text-xl">‹</button>
+          <button type="button" onClick={e => { e.stopPropagation(); go(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/80 hover:bg-white text-xl">›</button>
         </>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
