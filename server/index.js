@@ -7,6 +7,13 @@ const fs = require('fs');
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
+// 所有接口返回的报错类字段去掉供应商品牌字样 vidaXL（含库里已存的历史推送错误）
+const { scrubErrors } = require('./sanitize');
+app.use((req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (body) => json(scrubErrors(body));
+  next();
+});
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/orders/batch', require('./routes/batchOrders'));
@@ -19,12 +26,9 @@ app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/accounts', require('./routes/accounts'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/admin/products', require('./routes/adminProducts'));
-app.use('/api/aftersales-policies', require('./routes/aftersalesPolicies'));
-app.use('/api/aftersales-templates', require('./routes/aftersalesTemplates'));
 app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/tools', require('./routes/tools'));
 app.use('/api/settings', require('./routes/settings'));
-app.use('/api/forum', require('./routes/forum'));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 

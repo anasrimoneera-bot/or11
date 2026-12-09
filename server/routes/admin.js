@@ -564,22 +564,6 @@ router.post('/orders/:id/confirm', async (req, res) => {
   }
 });
 
-// 测试 DropXL API 连接 - 用于初版调试响应格式（仅店主可见，避免员工窥探真实价格）
-router.post('/test-dropxl', ownerRequired, async (req, res) => {
-  const { action = 'list_orders', params = {} } = req.body || {};
-  try {
-    let data;
-    if (action === 'list_orders') data = await dropxl.listOrders(params);
-    else if (action === 'list_products') data = await dropxl.listProducts(params);
-    else if (action === 'get_order') data = await dropxl.getOrder(params.id);
-    else if (action === 'account') data = await dropxl.getAccountInfo();
-    else return res.status(400).json({ error: '不支持的 action' });
-    res.json({ ok: true, action, response: data });
-  } catch (e) {
-    res.status(502).json({ ok: false, action, error: e.message, status: e.status, detail: e.data });
-  }
-});
-
 router.post('/orders/:id/reject', (req, res) => {
   const { reason } = req.body || {};
   const order = db.prepare('SELECT id, user_id, order_no FROM purchase_orders WHERE id = ?').get(req.params.id);
@@ -1173,11 +1157,14 @@ router.get('/aftersales', (req, res) => {
     LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
   `;
   const rows = db.prepare(`
-    SELECT t.*, u.username, u.display_name, po.shop_name, po.created_at AS order_created_at
+    SELECT t.*, u.username, u.display_name, po.shop_name, po.created_at AS order_created_at,
+           po.id AS po_id, po.country AS po_country
     ${baseFrom}
     ${where}
     ORDER BY t.created_at DESC LIMIT ? OFFSET ?
   `).all(...args, Number(limit), Number(offset));
+  // 每个工单对应订单的 SKU 商品主图（sku_images），列表显示缩略图
+  attachOrderSkus(rows, { idKey: 'po_id', countryKey: 'po_country' });
   const total = db.prepare(`SELECT COUNT(*) AS c ${baseFrom} ${where}`).get(...args).c;
   // 提供候选店铺名给前端筛选下拉
   const shops = db.prepare(`
@@ -1666,109 +1653,6 @@ router.post('/settings/smtp-test', ownerRequired, async (req, res) => {
     // 带上实际收件地址：550 类"收件人不存在"报错多半是个人资料邮箱写错/混入全角字符
     res.status(502).json({ error: `发送失败（收件人 ${to}）：` + e.message });
   }
-});
-
-// ============ 售后政策维护（BOSS 或被分配 aftersales_policy 权限的管理员） ============
-router.get('/aftersales-policies', permRequired('aftersales_policy'), (req, res) => {
-  const rows = db.prepare(`
-    SELECT id, slug, title, body, published_title, published_body, sort_order, updated_at, published_at,
-           CASE WHEN COALESCE(body, '') = COALESCE(published_body, '')
-                 AND COALESCE(title, '') = COALESCE(published_title, '')
-                THEN 0 ELSE 1 END AS is_dirty
-    FROM aftersales_policies
-    ORDER BY sort_order ASC, id ASC
-  `).all();
-  res.json(rows);
-});
-
-router.post('/aftersales-policies', permRequired('aftersales_policy'), (req, res) => {
-  const { slug, title, body, sort_order } = req.body || {};
-  if (!slug || !title) return res.status(400).json({ error: 'slug 与 title 必填' });
-  if (db.prepare('SELECT id FROM aftersales_policies WHERE slug = ?').get(slug)) {
-    return res.status(400).json({ error: 'slug 已存在' });
-  }
-  const order = Number.isFinite(Number(sort_order)) ? Number(sort_order)
-    : (db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM aftersales_policies').get().n);
-  const info = db.prepare(`
-    INSERT INTO aftersales_policies (slug, title, body, sort_order, updated_at)
-    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-  `).run(slug, title, body || '', order);
-  setAudit(res, { target_id: info.lastInsertRowid, target_name: title, summary: `新增售后政策章节: ${title} (${slug})` });
-  res.json({ ok: true, id: info.lastInsertRowid });
-});
-
-router.put('/aftersales-policies/:id', permRequired('aftersales_policy'), (req, res) => {
-  const id = Number(req.params.id);
-  const cur = db.prepare('SELECT * FROM aftersales_policies WHERE id = ?').get(id);
-  if (!cur) return res.status(404).json({ error: '章节不存在' });
-  const { title, body, sort_order } = req.body || {};
-  const nextTitle = title != null ? title : cur.title;
-  const nextBody = body != null ? body : cur.body;
-  const nextOrder = Number.isFinite(Number(sort_order)) ? Number(sort_order) : cur.sort_order;
-  db.prepare(`
-    UPDATE aftersales_policies
-    SET title = ?, body = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run(nextTitle, nextBody, nextOrder, id);
-  setAudit(res, { target_id: id, target_name: nextTitle, summary: `编辑售后政策草稿: ${nextTitle}` });
-  res.json({ ok: true });
-});
-
-router.delete('/aftersales-policies/:id', permRequired('aftersales_policy'), (req, res) => {
-  const id = Number(req.params.id);
-  const cur = db.prepare('SELECT title FROM aftersales_policies WHERE id = ?').get(id);
-  if (!cur) return res.status(404).json({ error: '章节不存在' });
-  db.prepare('DELETE FROM aftersales_policies WHERE id = ?').run(id);
-  setAudit(res, { target_id: id, target_name: cur.title, summary: `删除售后政策章节: ${cur.title}` });
-  res.json({ ok: true });
-});
-
-router.post('/aftersales-policies/publish-all', permRequired('aftersales_policy'), (req, res) => {
-  const result = db.prepare(`
-    UPDATE aftersales_policies
-    SET published_title = title,
-        published_body = body,
-        published_at = CURRENT_TIMESTAMP
-    WHERE COALESCE(body, '') != COALESCE(published_body, '')
-       OR COALESCE(title, '') != COALESCE(published_title, '')
-  `).run();
-  setAudit(res, { summary: `一键发布售后政策（${result.changes} 个章节更新）` });
-  res.json({ ok: true, updated: result.changes });
-});
-
-// ============ 售后处理模板（BOSS 或被分配 aftersales_template 权限的管理员可编辑；查看/复制走 /api/aftersales-templates） ============
-router.post('/aftersales-templates', permRequired('aftersales_template'), (req, res) => {
-  const { category = '', title, body = '', sort_order = 0 } = req.body || {};
-  const t = String(title || '').trim();
-  if (!t) return res.status(400).json({ error: '请填写模板标题' });
-  const info = db.prepare(`
-    INSERT INTO aftersales_templates (category, title, body, sort_order) VALUES (?, ?, ?, ?)
-  `).run(String(category).trim(), t, String(body), Number(sort_order) || 0);
-  setAudit(res, { target_id: String(info.lastInsertRowid), target_name: t, summary: `新增售后处理模板「${t}」` });
-  res.json({ ok: true, id: info.lastInsertRowid });
-});
-
-router.put('/aftersales-templates/:id', permRequired('aftersales_template'), (req, res) => {
-  const row = db.prepare('SELECT id FROM aftersales_templates WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '模板不存在' });
-  const { category = '', title, body = '', sort_order = 0 } = req.body || {};
-  const t = String(title || '').trim();
-  if (!t) return res.status(400).json({ error: '请填写模板标题' });
-  db.prepare(`
-    UPDATE aftersales_templates
-    SET category = ?, title = ?, body = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run(String(category).trim(), t, String(body), Number(sort_order) || 0, row.id);
-  setAudit(res, { target_id: String(row.id), target_name: t, summary: `修改售后处理模板「${t}」` });
-  res.json({ ok: true });
-});
-
-router.delete('/aftersales-templates/:id', permRequired('aftersales_template'), (req, res) => {
-  const row = db.prepare('SELECT id, title FROM aftersales_templates WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '模板不存在' });
-  db.prepare('DELETE FROM aftersales_templates WHERE id = ?').run(row.id);
-  setAudit(res, { target_id: String(row.id), target_name: row.title, summary: `删除售后处理模板「${row.title}」` });
-  res.json({ ok: true });
 });
 
 module.exports = router;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../../api';
 import { fmtMoney } from '../../lib/currency';
+import SkuThumbs from '../../components/SkuThumbs.jsx';
 
 const statusLabel = { pending: '待处理', processing: '处理中', waiting_refund: '待退款', completed: '已完成', cancelled: '已取消' };
 // 与分销商端 AfterSales.jsx 的状态配色保持一致
@@ -112,27 +113,30 @@ export default function AdminAfterSales() {
         {rows.map(t => (
           <div key={t.id} className={`bg-white rounded-lg shadow p-4 border-l-4 ${statusBorder[t.status] || 'border-blue-400'}`}>
             <div className="flex flex-col sm:flex-row gap-3 sm:justify-between">
-              <div className="flex-1 min-w-0">
-                <div className="font-semibold flex flex-wrap items-center gap-2">
-                  <span>#{t.id} {t.title}</span>
-                  <span className="badge bg-yellow-100 text-yellow-700">{t.priority}</span>
-                  <span className={`badge ${statusColor[t.status] || 'bg-gray-100'}`}>{statusLabel[t.status]}</span>
-                  {!!t.admin_unread && <span className="badge bg-red-500 text-white animate-pulse">🔔 新消息</span>}
-                </div>
-                <div className="text-sm text-gray-600 mt-1">
-                  用户: <b>{t.display_name || t.username}</b> &nbsp;
-                  店铺: <b>{t.shop_name || '-'}</b> &nbsp;
-                  订单: <span className="font-mono">{t.order_no}</span> &nbsp;
-                  国家: {t.country || '-'}
-                </div>
-                <div className="text-xs text-gray-500 mt-0.5">下单时间: {t.order_created_at || '-'}</div>
-                <div className="text-sm text-gray-700 mt-1 line-clamp-2">{t.description}</div>
-                {t.admin_note && (
-                  <div className="text-sm mt-1 bg-blue-50 border border-blue-100 rounded px-2 py-1 whitespace-pre-wrap line-clamp-3">
-                    <span className="text-blue-700 font-medium">管理员备注：</span>{t.admin_note}
+              <div className="flex-1 min-w-0 flex gap-3">
+                <SkuThumbs order={t} size="w-16 h-16" max={3} />
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold flex flex-wrap items-center gap-2">
+                    <span>#{t.id} {t.title}</span>
+                    <span className="badge bg-yellow-100 text-yellow-700">{t.priority}</span>
+                    <span className={`badge ${statusColor[t.status] || 'bg-gray-100'}`}>{statusLabel[t.status]}</span>
+                    {!!t.admin_unread && <span className="badge bg-red-500 text-white animate-pulse">🔔 新消息</span>}
                   </div>
-                )}
-                <div className="text-xs text-gray-400 mt-1">工单创建: {t.created_at}</div>
+                  <div className="text-sm text-gray-600 mt-1">
+                    用户: <b>{t.display_name || t.username}</b> &nbsp;
+                    店铺: <b>{t.shop_name || '-'}</b> &nbsp;
+                    订单: <span className="font-mono">{t.order_no}</span> &nbsp;
+                    国家: {t.country || '-'}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">下单时间: {t.order_created_at || '-'}</div>
+                  <div className="text-sm text-gray-700 mt-1 line-clamp-2">{t.description}</div>
+                  {t.admin_note && (
+                    <div className="text-sm mt-1 bg-blue-50 border border-blue-100 rounded px-2 py-1 whitespace-pre-wrap line-clamp-3">
+                      <span className="text-blue-700 font-medium">管理员备注：</span>{t.admin_note}
+                    </div>
+                  )}
+                  <div className="text-xs text-gray-400 mt-1">工单创建: {t.created_at}</div>
+                </div>
               </div>
               <div className="flex sm:flex-col gap-2 sm:self-start shrink-0">
                 <button onClick={() => setDetailId(t.id)} className="btn btn-primary text-sm">处理工单</button>

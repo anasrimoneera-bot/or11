@@ -71,7 +71,7 @@ export default function AdminProducts() {
           <h1 className="text-2xl font-bold">📦 商品库存价格管理</h1>
           <p className="text-gray-500 text-sm mt-1">
             按国家上传供应商库存 xlsx（SKU/B2B 价/库存）。仅店主可见原价 + 加价比例；
-            分销商"下载支持"页拿到的是加价后的 B2B 价。
+            分销商只能看到加价后的 B2B 价。
           </p>
         </div>
       </div>

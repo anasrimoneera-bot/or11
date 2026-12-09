@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import ProductLinks, { AmazonLinks, amazonUrl } from '../components/ProductLinks.jsx';
 import api from '../api';
 import EditableAmount from '../components/EditableAmount.jsx';
+import SkuThumbs from '../components/SkuThumbs.jsx';
 import { FX_CURRENCIES, fmtMoney } from '../lib/currency';
 
 const countryCode = { 美国: 'US', 英国: 'GB', 德国: 'DE', 法国: 'FR', 荷兰: 'NL', 意大利: 'IT', 西班牙: 'ES', 波兰: 'PL' };
@@ -160,6 +161,7 @@ export default function Orders() {
             return (
               <div key={o.id} className="p-3 hover:bg-gray-50 active:bg-gray-100" onClick={() => setDetailId(o.id)}>
                 <div className="flex items-center justify-between gap-2 mb-1">
+                  <SkuThumbs order={o} size="w-10 h-10" max={2} />
                   <div className="font-mono text-xs truncate flex-1">{o.order_no}</div>
                   <StatusCell o={o} onChange={changeStatus} />
                   {isNewConfirmed(o) && <NewBadge />}
@@ -231,8 +233,13 @@ export default function Orders() {
                 return (
                 <tr key={o.id} className="border-t bg-white hover:bg-gray-50">
                   <td className="px-3 py-2">
-                    <div className="font-mono whitespace-nowrap">{o.order_no}</div>
-                    <div className="text-[11px] text-gray-400 whitespace-nowrap">{(o.created_at || '').replace('T', ' ').slice(0, 16)}</div>
+                    <div className="flex items-center gap-2">
+                      <SkuThumbs order={o} />
+                      <div>
+                        <div className="font-mono whitespace-nowrap">{o.order_no}</div>
+                        <div className="text-[11px] text-gray-400 whitespace-nowrap">{(o.created_at || '').replace('T', ' ').slice(0, 16)}</div>
+                      </div>
+                    </div>
                   </td>
                   <td className="px-3 py-2">
                     <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono" title={o.country}>

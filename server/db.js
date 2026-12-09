@@ -262,63 +262,6 @@ CREATE TABLE IF NOT EXISTS currency_purchase_rate (
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS aftersales_policies (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  slug TEXT UNIQUE NOT NULL,
-  title TEXT NOT NULL,
-  body TEXT DEFAULT '',
-  published_title TEXT,
-  published_body TEXT,
-  sort_order INTEGER DEFAULT 0,
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  published_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS aftersales_templates (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  category TEXT DEFAULT '',
-  title TEXT NOT NULL,
-  body TEXT DEFAULT '',
-  sort_order INTEGER DEFAULT 0,
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
--- 问题论坛：所有登录用户可提问/评论；comment_count / admin_replied 为快照列，
--- 列表页直接读取，避免每次对评论表做相关子查询计数
-CREATE TABLE IF NOT EXISTS forum_topics (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL,
-  title TEXT NOT NULL,
-  content TEXT DEFAULT '',
-  comment_count INTEGER DEFAULT 0,
-  admin_replied INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS forum_comments (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  topic_id INTEGER NOT NULL,
-  user_id INTEGER NOT NULL,
-  is_admin INTEGER DEFAULT 0,
-  content TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_forum_comments_topic ON forum_comments(topic_id);
-
--- comment_id 为 NULL = 提问时上传的附件
-CREATE TABLE IF NOT EXISTS forum_attachments (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  topic_id INTEGER NOT NULL,
-  comment_id INTEGER,
-  filename TEXT NOT NULL,
-  original_name TEXT,
-  mimetype TEXT,
-  size INTEGER,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_forum_attachments_topic ON forum_attachments(topic_id);
-
 CREATE TABLE IF NOT EXISTS password_reset_codes (
   user_id INTEGER PRIMARY KEY,
   code_hash TEXT NOT NULL,
@@ -554,9 +497,6 @@ ensureColumn('aftersales_attachments', 'message_id', 'INTEGER');
 // （has_new_message 是给分销商看的未读标记，管理员回复时置 1，二者方向相反不能共用）
 ensureColumn('aftersales_tickets', 'admin_unread', 'INTEGER DEFAULT 0');
 
-// 每个账号看过的最新论坛问题 id：大于它且非本人发的问题即为「新问题」，打开论坛页时更新
-ensureColumn('users', 'forum_seen_id', 'INTEGER DEFAULT 0');
-
 // 售后沟通消息撤回：撤回后保留记录（显示「已撤回」），清空内容并删除该消息的附件记录
 ensureColumn('aftersales_messages', 'recalled', 'INTEGER DEFAULT 0');
 
@@ -568,50 +508,6 @@ ensureColumn('purchase_orders', 'confirmed_at', 'TEXT');
 if (!process.send) db.prepare("UPDATE purchase_orders SET status = 'shipped', updated_at = CURRENT_TIMESTAMP WHERE status = 'pending_shipment' AND COALESCE(tracking_no, '') <> ''").run();
 
 ensureDefaultUser();
-
-function ensureDefaultPolicies() {
-  const count = db.prepare('SELECT COUNT(*) AS c FROM aftersales_policies').get().c;
-  if (count > 0) return;
-  const seed = [
-    {
-      slug: 'general',
-      title: '售后政策',
-      body: `1. 客户收到商品后 30 天内可申请售后。
-2. 售后申请需提供订单号、商品照片或视频证据。
-3. 因物流损坏需要保留原始包装。
-4. 退款将原路返回至账户余额。`,
-    },
-    {
-      slug: 'us',
-      title: '美国售后政策指南',
-      body: `美国订单售后处理时效为 3-5 个工作日。
-退货地址由 DropXL 平台分配，需提供有效的 tracking number。
-亚马逊 A-to-Z 申诉单需在 24 小时内同步告知。`,
-    },
-    {
-      slug: 'de',
-      title: '德国售后政策指南',
-      body: `德国订单按欧盟消费者保护法处理。
-14 天无理由退货，运费可由分销商承担。
-请保留与买家的所有沟通记录。`,
-    },
-    {
-      slug: 'it_nl_fr',
-      title: '意大利、荷兰、法国售后政策指南',
-      body: `按欧盟通用消费者权益保护处理。
-请通过 DropXL 平台的工单系统沟通。
-退款金额以欧元结算并按当日汇率折算人民币。`,
-    },
-  ];
-  const now = new Date().toISOString();
-  const ins = db.prepare(`
-    INSERT INTO aftersales_policies (slug, title, body, published_title, published_body, sort_order, updated_at, published_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  seed.forEach((s, i) => ins.run(s.slug, s.title, s.body, s.title, s.body, i, now, now));
-}
-
-ensureDefaultPolicies();
 
 function ensureDefaultSettings() {
   const defaults = [
