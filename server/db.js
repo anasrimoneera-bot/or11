@@ -460,6 +460,46 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   for (const [cur, r] of Object.entries(seeds)) ins.run(cur, r);
 })();
 
+// 外币余额（USD/GBP/EUR，各币种独立、不可互换）。人民币余额仍在 user_balance，不动。
+// balance_records 加 currency（旧记录均为人民币）；订单记录实际付款币种与金额，退款按此原路退回。
+(function ensureFxWallet() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_fx_balance (
+      user_id INTEGER NOT NULL,
+      currency TEXT NOT NULL,
+      balance REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, currency)
+    );
+    -- 充值申请：分销商转账后提交回单，BOSS 审核通过才入账（人民币=个人银行卡，外币=万里汇）
+    CREATE TABLE IF NOT EXISTS recharge_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      currency TEXT NOT NULL,
+      amount REAL NOT NULL,
+      txn_ref TEXT,
+      note TEXT,
+      receipt_file TEXT NOT NULL,
+      receipt_name TEXT,
+      receipt_mimetype TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      review_note TEXT,
+      reviewed_by INTEGER,
+      reviewed_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_recharge_requests_status ON recharge_requests(status, id);
+    CREATE INDEX IF NOT EXISTS idx_recharge_requests_user ON recharge_requests(user_id, id);
+    -- 同一笔转账流水号不能重复入账（被驳回的不占用）
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_recharge_requests_txn
+      ON recharge_requests(currency, txn_ref) WHERE txn_ref IS NOT NULL AND status != 'rejected';
+  `);
+  const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
+  if (!has('balance_records', 'currency')) db.exec("ALTER TABLE balance_records ADD COLUMN currency TEXT NOT NULL DEFAULT 'CNY'");
+  if (!has('purchase_orders', 'paid_currency')) db.exec('ALTER TABLE purchase_orders ADD COLUMN paid_currency TEXT');
+  if (!has('purchase_orders', 'paid_amount')) db.exec('ALTER TABLE purchase_orders ADD COLUMN paid_amount REAL');
+  if (!has('aftersales_tickets', 'refund_currency')) db.exec('ALTER TABLE aftersales_tickets ADD COLUMN refund_currency TEXT');
+})();
+
 // 把已有店主账号的显示名从 '店主' 改成 'BOSS账号'（仅当还是默认 '店主' 时，不覆盖用户自定义的）
 (function renameOwnerToBoss() {
   try {

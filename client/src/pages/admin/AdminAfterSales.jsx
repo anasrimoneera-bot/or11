@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../../api';
+import { fmtMoney } from '../../lib/currency';
 
 const statusLabel = { pending: '待处理', processing: '处理中', waiting_refund: '待退款', completed: '已完成', cancelled: '已取消' };
 // 与分销商端 AfterSales.jsx 的状态配色保持一致
@@ -314,7 +315,7 @@ function Detail({ id, onClose, onChanged }) {
   const doRefund = async () => {
     const amt = Number(refundAmount);
     if (!amt || amt <= 0) return alert('请输入退款金额');
-    if (!confirm(`确认给用户 ${t.username} 退款 ¥${amt.toFixed(2)}?`)) return;
+    if (!confirm(`确认给用户 ${t.username} 退款 ${fmtMoney(t.pay_currency, amt)}（退回其 ${t.pay_currency} 余额）?`)) return;
     await api.post(`/admin/aftersales/${id}/refund`, { amount: amt, description: `售后退款 - 工单#${id}` });
     onChanged(); load();
   };
@@ -414,9 +415,9 @@ function Detail({ id, onClose, onChanged }) {
 
             <div className="bg-orange-50 rounded p-4 space-y-3">
               <div className="font-medium text-orange-700">💰 退款给用户</div>
-              <input className="field" type="number" step="0.01" placeholder="退款金额(¥)" value={refundAmount} onChange={e => setRefundAmount(e.target.value)} />
+              <input className="field" type="number" step="0.01" placeholder={`退款金额(${t.pay_currency || 'CNY'}，按订单付款币种原路退回)`} value={refundAmount} onChange={e => setRefundAmount(e.target.value)} />
               <button className="btn btn-warning w-full" onClick={doRefund}>退款到用户余额</button>
-              {Number(t.refund_amount) > 0 && <div className="text-xs text-green-700">已退款: ¥{Number(t.refund_amount).toFixed(2)}</div>}
+              {Number(t.refund_amount) > 0 && <div className="text-xs text-green-700">已退款: {fmtMoney(t.refund_currency || 'CNY', t.refund_amount)}</div>}
             </div>
           </div>
         </div>
