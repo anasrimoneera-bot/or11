@@ -9,6 +9,7 @@ import AfterSales from './pages/AfterSales.jsx';
 import PurchaseProducts from './pages/PurchaseProducts.jsx';
 import Downloads from './pages/Downloads.jsx';
 import Balance from './pages/Balance.jsx';
+import Recharge from './pages/Recharge.jsx';
 import Accounts from './pages/Accounts.jsx';
 import Profile from './pages/Profile.jsx';
 import AdminDashboard from './pages/admin/AdminDashboard.jsx';
@@ -103,6 +104,7 @@ export default function App() {
             <Route path="/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />
             <Route path="/downloads" element={<Downloads />} />
             <Route path="/balance" element={<Balance />} />
+            <Route path="/recharge" element={<Recharge />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/profile" element={<Profile user={user} setUser={setUser} />} />
             <Route path="*" element={<Navigate to="/dashboard" />} />

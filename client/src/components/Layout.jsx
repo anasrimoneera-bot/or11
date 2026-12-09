@@ -9,6 +9,7 @@ const userMenu = [
   { to: '/products', icon: '📦', label: '采购商品' },
   { to: '/catalog', icon: '🛍️', label: '产品展示' },
   { to: '/downloads', icon: '⬇️', label: 'AI工具安装包' },
+  { to: '/recharge', icon: '💳', label: '余额充值' },
   { to: '/balance', icon: '💰', label: '我的余额记录' },
   { to: '/accounts', icon: '👥', label: '账户管理' },
   { to: '/profile', icon: '👤', label: '个人资料' },
