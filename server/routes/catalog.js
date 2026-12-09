@@ -3,7 +3,7 @@ const db = require('../db');
 const { authRequired } = require('../middleware/auth');
 const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
-const { zhLeaf, zhPath } = require('../categoryI18n');
+const { displayPath, zhLeaf, zhPath } = require('../categoryI18n');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
@@ -41,7 +41,11 @@ router.get('/categories', (req, res) => {
     total: top.reduce((s, r) => s + r.total, 0),
     in_stock: top.reduce((s, r) => s + r.in_stock, 0),
     // zh：该级分类的中文名（没有译名时为 null，前端显示原文）
-    categories: rows.map(r => ({ name: r.category, label: brandText(r.category), zh: zhLeaf(country, r.category, overrides), total: r.total, in_stock: r.in_stock })),
+    // name 是库里的原始分类（筛选用）；label 是修好乱码后的显示名，zh 按修好后的名称取
+    categories: rows.map(r => {
+      const fixed = displayPath(country, r.category);
+      return { name: r.category, label: brandText(fixed), zh: zhLeaf(country, fixed, overrides), total: r.total, in_stock: r.in_stock };
+    }),
   });
 });
 
@@ -67,8 +71,9 @@ router.get('/item', (req, res) => {
     country,
     code: r.code,
     name: brandText(r.title || r.name),
-    category_path: brandText(categoryPath),
-    category_zh: zhPath(country, categoryPath, zhOverrides(country)),
+    category_path: brandText(categoryPath), // 原始分类（链接筛选用）
+    category_label: brandText(displayPath(country, categoryPath)), // 修好乱码后的显示名
+    category_zh: zhPath(country, displayPath(country, categoryPath), zhOverrides(country)),
     properties: brandText(r.properties),
     description: brandText(r.description),
     images,
