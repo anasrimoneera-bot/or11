@@ -8,7 +8,7 @@ const FEATURES = [
   { key: 'orders', label: '订单管理', default: true },
   { key: 'aftersales', label: '售后管理', default: true },
   { key: 'purchase', label: '采购商品', default: true },
-  { key: 'downloads', label: '下载支持', default: true },
+  { key: 'downloads', label: 'AI工具安装包', default: true },
   { key: 'products', label: '商品库存价格管理', default: true },
   { key: 'finance', label: '财务管理' },
   { key: 'settings', label: '系统设置' },
