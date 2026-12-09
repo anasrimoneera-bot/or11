@@ -1,0 +1,180 @@
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const { fork } = require('child_process');
+const db = require('../db');
+const { authRequired } = require('../middleware/auth');
+const { buildScope } = require('../catalogScope');
+const { resolveCountry } = require('./catalog');
+
+// ERP 选品 → AI 工具「一键上架更新（ERP选品）」。
+//  · 用户在产品展示勾选 SKU / 整个分类 → 生成选品码（只存 SKU 编号，不含价格/成本）
+//  · AI 工具凭选品码拉 SKU 清单、回报进度（/pick/:code）
+//  · AI 工具下载商品报告后回传该店铺已上架 SKU（/listed，凭店铺同步码或选品码）
+const router = express.Router();
+
+const MAX_SKUS = 50000;                // 一个选品码最多多少 SKU
+const PICK_TTL_DAYS = 7;               // 选品码有效期：最后一次使用后 7 天
+const MAX_LISTED = 600000;             // 一次回传的已上架 SKU 上限
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 去掉 0/O/1/I 免看错
+
+const randCode = (n) => Array.from(crypto.randomBytes(n), b => ALPHABET[b % ALPHABET.length]).join('');
+const normCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const fmtCode = (c) => `${c.slice(0, 5)}-${c.slice(5)}`;
+const expiry = () => new Date(Date.now() + PICK_TTL_DAYS * 86400000).toISOString();
+const now = () => new Date().toISOString();
+
+const Q_PICK = db.prepare('SELECT * FROM shelf_selections WHERE pick_code = ?');
+const livePick = (code) => {
+  const r = Q_PICK.get(normCode(code));
+  return r && (!r.expires_at || r.expires_at > now()) ? r : null;
+};
+
+// ---------------- 登录用户 ----------------
+
+// 店铺同步码：没有就生成一个
+router.get('/sync-key', authRequired, (req, res) => {
+  let key = db.prepare('SELECT shelf_sync_key FROM users WHERE id = ?').get(req.user.id)?.shelf_sync_key;
+  if (!key) {
+    key = `SK-${randCode(20)}`;
+    db.prepare('UPDATE users SET shelf_sync_key = ? WHERE id = ?').run(key, req.user.id);
+  }
+  res.json({ key });
+});
+
+// 重置同步码（旧码立即失效；已回传的数据保留）
+router.post('/sync-key/reset', authRequired, (req, res) => {
+  const key = `SK-${randCode(20)}`;
+  db.prepare('UPDATE users SET shelf_sync_key = ? WHERE id = ?').run(key, req.user.id);
+  res.json({ key });
+});
+
+// 生成选品码：skus = 手动勾选的 SKU；filters = 「选中整个分类」的筛选条件（服务端展开）
+router.post('/selections', authRequired, (req, res) => {
+  const country = resolveCountry(req.body?.country);
+  if (!country) return res.status(400).json({ error: '请选择国家' });
+  const set = new Set();
+  const manual = Array.isArray(req.body?.skus) ? req.body.skus.map(s => String(s).trim()).filter(Boolean) : [];
+  if (manual.length > MAX_SKUS) return res.status(400).json({ error: `一次最多 ${MAX_SKUS} 个 SKU` });
+
+  // 手动勾选的：只收本国家可售范围里的（与产品展示一致）
+  if (manual.length) {
+    const sc = buildScope(country, {});
+    for (let i = 0; i < manual.length; i += 500) {
+      const chunk = manual.slice(i, i + 500);
+      db.prepare(`SELECT ${sc.key} AS code ${sc.from} AND ${sc.key} IN (${chunk.map(() => '?').join(',')})`)
+        .all(...sc.fromArgs, ...chunk).forEach(r => set.add(String(r.code)));
+    }
+  }
+  const filters = Array.isArray(req.body?.filters) ? req.body.filters.slice(0, 50) : [];
+  for (const f of filters) {
+    const store = String(f.store || '').trim();
+    const sc = buildScope(country, {
+      q: String(f.q || '').trim(),
+      category: f.category === undefined || f.category === null ? null : String(f.category),
+      inStock: !!f.in_stock, userId: req.user.id, store, unlisted: !!store && !!f.unlisted,
+    });
+    // LIMIT 防止整国几十万行一次读进来
+    for (const r of db.prepare(`SELECT ${sc.key} AS code ${sc.from} LIMIT ?`).all(...sc.fromArgs, MAX_SKUS + 1)) {
+      set.add(String(r.code));
+      if (set.size > MAX_SKUS) return res.status(400).json({ error: `选中的 SKU 超过 ${MAX_SKUS} 个，请分几次生成选品码` });
+    }
+  }
+  if (!set.size) return res.status(400).json({ error: '没有选中任何可售 SKU' });
+
+  let code;
+  do { code = randCode(10); } while (Q_PICK.get(code));
+  const name = String(req.body?.name || '').trim().slice(0, 60) || null;
+  const skus = [...set];
+  db.prepare(`INSERT INTO shelf_selections (user_id, country, pick_code, name, skus, sku_count, status, created_at, updated_at, expires_at)
+              VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
+    .run(req.user.id, country, code, name, JSON.stringify(skus), skus.length, now(), now(), expiry());
+  res.json({ pick_code: fmtCode(code), sku_count: skus.length, country, expires_at: expiry() });
+});
+
+// 我的选品码（最近 50 个）
+router.get('/selections', authRequired, (req, res) => {
+  const rows = db.prepare(`SELECT id, country, pick_code, name, sku_count, status, stats, last_shop, created_at, updated_at, expires_at
+                           FROM shelf_selections WHERE user_id = ? ORDER BY id DESC LIMIT 50`).all(req.user.id);
+  res.json({
+    rows: rows.map(r => {
+      let stats = null;
+      try { stats = r.stats ? JSON.parse(r.stats) : null; } catch { stats = null; }
+      return { ...r, pick_code: fmtCode(r.pick_code), stats, expired: !!r.expires_at && r.expires_at <= now() };
+    }),
+  });
+});
+
+router.delete('/selections/:id', authRequired, (req, res) => {
+  const r = db.prepare('DELETE FROM shelf_selections WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+  res.json({ ok: r.changes > 0 });
+});
+
+// ---------------- AI 工具（凭选品码 / 同步码，不用登录 ERP）----------------
+
+// 拉选品：返回国家 + SKU 编号清单；首次拉取标记「已领取」，每次使用顺延有效期
+router.get('/pick/:code', (req, res) => {
+  const r = livePick(req.params.code);
+  if (!r) return res.status(404).json({ error: '选品码不存在或已过期' });
+  db.prepare(`UPDATE shelf_selections SET status = CASE WHEN status = 'pending' THEN 'claimed' ELSE status END,
+              claimed_at = COALESCE(claimed_at, ?), expires_at = ? WHERE id = ?`).run(now(), expiry(), r.id);
+  res.json({ pick_code: fmtCode(r.pick_code), country: r.country, name: r.name, sku_count: r.sku_count, skus: JSON.parse(r.skus) });
+});
+
+// AI 工具回报进度：status = running / done；stats = 各项计数（已在店铺 / 无库存 / 本轮处理 …）
+const STATUSES = new Set(['claimed', 'running', 'done']);
+router.post('/pick/:code/status', (req, res) => {
+  const r = livePick(req.params.code);
+  if (!r) return res.status(404).json({ error: '选品码不存在或已过期' });
+  const status = String(req.body?.status || '');
+  if (!STATUSES.has(status)) return res.status(400).json({ error: '状态无效' });
+  const stats = req.body?.stats && typeof req.body.stats === 'object' ? JSON.stringify(req.body.stats).slice(0, 4000) : r.stats;
+  const shop = String(req.body?.shop || '').trim().slice(0, 100) || r.last_shop;
+  db.prepare('UPDATE shelf_selections SET status = ?, stats = ?, last_shop = ?, updated_at = ?, expires_at = ? WHERE id = ?')
+    .run(status, stats, shop, now(), expiry(), r.id);
+  res.json({ ok: true });
+});
+
+// 回传店铺已上架 SKU（整份替换）。X-Shelf-Key = 店铺同步码，或该用户一个有效的选品码
+const importing = new Set();
+router.post('/listed', (req, res) => {
+  const key = String(req.get('x-shelf-key') || '').trim();
+  let userId = null;
+  if (key) {
+    userId = db.prepare('SELECT id FROM users WHERE shelf_sync_key = ?').get(key)?.id
+      || livePick(key)?.user_id || null;
+  }
+  if (!userId) return res.status(401).json({ error: '同步码 / 选品码无效' });
+  const shop = String(req.body?.shop || '').trim().slice(0, 100);
+  const country = resolveCountry(req.body?.country);
+  const codes = req.body?.codes;
+  if (!shop || !country || !Array.isArray(codes)) return res.status(400).json({ error: '参数错误' });
+  if (codes.length > MAX_LISTED) return res.status(400).json({ error: `一次最多 ${MAX_LISTED} 个 SKU` });
+  const clean = [...new Set(codes.map(c => String(c).trim()).filter(c => c && c.length <= 64))];
+  const reportName = String(req.body?.report_name || '').slice(0, 200);
+
+  // 同一份报告重复回传（AI 工具 24 小时内复用报告）→ 不重写
+  const meta = db.prepare('SELECT report_name, sku_count FROM store_listed_meta WHERE user_id = ? AND shop = ? AND country = ?').get(userId, shop, country);
+  if (meta && reportName && meta.report_name === reportName && meta.sku_count === clean.length) {
+    return res.json({ ok: true, skipped: true, sku_count: clean.length });
+  }
+  const lock = `${userId}|${shop}|${country}`;
+  if (importing.has(lock)) return res.status(409).json({ error: '该店铺正在更新，请稍后' });
+  importing.add(lock);
+  // 几十万行写入放子进程，不卡主进程
+  const child = fork(path.join(__dirname, '..', 'workers', 'listedImport.js'));
+  let answered = false;
+  const finish = (status, body) => {
+    if (answered) return;
+    answered = true; importing.delete(lock);
+    res.status(status).json(body);
+  };
+  child.on('message', (m) => {
+    if (m.type === 'done') finish(200, { ok: true, sku_count: m.count });
+    else if (m.type === 'error') finish(500, { error: m.error });
+  });
+  child.on('exit', () => finish(500, { error: '更新失败' }));
+  child.send({ userId, shop, country, reportName, codes: clean });
+});
+
+module.exports = router;

@@ -22,6 +22,7 @@ app.use('/api/aftersales', require('./routes/aftersales'));
 app.use('/api/balance', require('./routes/balance'));
 app.use('/api/products', require('./routes/products'));
 app.use('/api/catalog', require('./routes/catalog'));
+app.use('/api/shelf', require('./routes/shelf'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/accounts', require('./routes/accounts'));
 app.use('/api/admin', require('./routes/admin'));

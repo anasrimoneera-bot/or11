@@ -19,6 +19,8 @@ export default function Catalog() {
   const category = sp.has('cat') ? sp.get('cat') : null; // null = 全部
   const inStock = sp.get('stock') === '1';
   const page = Number(sp.get('page')) || 0;
+  const store = sp.get('store') || ''; // 店铺上架状态：AI 工具回传的店铺名
+  const unlisted = !!store && sp.get('unl') === '1'; // 只看该店铺未上架
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) {
@@ -34,27 +36,41 @@ export default function Catalog() {
   const [data, setData] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
-  // 仅 BOSS：勾选商品后从该国销售总表删除
+  // 勾选商品：所有用户都可勾选后生成「选品码」交给 AI 工具上架；BOSS 另外可从销售总表删除
   const [isOwner, setIsOwner] = useState(false);
-  const [selected, setSelected] = useState(() => new Set());
   const [deleting, setDeleting] = useState(false);
   useEffect(() => { api.get('/auth/me').then(r => setIsOwner(!!r.data?.is_owner)).catch(() => {}); }, []);
+  // 勾选跨页、跨分类保留（按国家存在本标签页里）；bulk = 「选中整个分类」的筛选条件，由服务端展开
+  const selKey = `catalog-sel-${country}`;
+  const loadSel = () => { try { return JSON.parse(sessionStorage.getItem(selKey)) || {}; } catch { return {}; } };
+  const [selected, setSelected] = useState(() => new Set(loadSel().codes || []));
+  const [bulk, setBulk] = useState(() => loadSel().bulk || []);
+  useEffect(() => { const v = loadSel(); setSelected(new Set(v.codes || [])); setBulk(v.bulk || []); /* eslint-disable-next-line */ }, [country]);
+  useEffect(() => { sessionStorage.setItem(selKey, JSON.stringify({ codes: [...selected], bulk })); /* eslint-disable-next-line */ }, [selected, bulk]);
+  const clearSel = () => { setSelected(new Set()); setBulk([]); };
+  // 店铺上架状态（AI 工具下载商品报告后回传）
+  const [stores, setStores] = useState([]);
+  useEffect(() => { api.get('/catalog/stores', { params: { country } }).then(r => setStores(r.data.stores || [])).catch(() => setStores([])); }, [country]);
+  const [panel, setPanel] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pickResult, setPickResult] = useState(null);
 
   const loadCats = () => api.get('/catalog/categories', { params: { country } }).then(r => setCats(r.data)).catch(() => setCats({ total: 0, categories: [] }));
   useEffect(() => { loadCats(); /* eslint-disable-next-line */ }, [country]);
 
   useEffect(() => {
     setLoading(true);
-    setSelected(new Set());
     const params = { country, limit: PAGE_SIZE, offset: page * PAGE_SIZE };
     if (query) params.q = query;
     if (category !== null) params.category = category;
     if (inStock) params.in_stock = '1';
+    if (store) params.store = store;
+    if (unlisted) params.unlisted = '1';
     api.get('/catalog', { params })
       .then(r => setData(r.data))
       .catch(() => setData({ rows: [], total: 0 }))
       .finally(() => setLoading(false));
-  }, [country, query, category, inStock, page, reload]);
+  }, [country, query, category, inStock, store, unlisted, page, reload]);
 
   const toggleSel = (code) => setSelected(prev => {
     const next = new Set(prev);
@@ -70,6 +86,7 @@ export default function Catalog() {
     try {
       const { data: r } = await api.post(`/admin/products/master-delete/${encodeURIComponent(country)}`, { skus });
       alert(`已删除 ${r.deleted} 个商品，总表文件正在后台同步更新`);
+      setSelected(new Set());
       setReload(n => n + 1);
       loadCats();
     } catch (e) {
@@ -79,10 +96,38 @@ export default function Catalog() {
     }
   };
 
+  // 当前筛选（分类 / 有库存 / 关键词 / 店铺未上架）下的全部商品
+  const curFilter = { category, in_stock: inStock, q: query, store, unlisted, total: data.total };
+  const bulkLabel = (f) => [f.category === null ? '全部产品' : (f.category || '其他'), f.q && `搜索「${f.q}」`, f.in_stock && '有库存', f.unlisted && `${f.store}未上架`].filter(Boolean).join(' · ');
+  const sameFilter = (a, b) => a.category === b.category && a.in_stock === b.in_stock && a.q === b.q && a.store === b.store && a.unlisted === b.unlisted;
+  const addBulk = () => {
+    if (bulk.some(f => sameFilter(f, curFilter))) return;
+    if (data.total > 50000) return alert('当前范围超过 50000 个商品，请先选更细的分类');
+    setBulk(b => [...b, curFilter]);
+  };
+  const selCount = selected.size + bulk.length;
+  const makePick = async () => {
+    const name = prompt('给这批选品起个名字（可留空）：', bulk[0] ? bulkLabel(bulk[0]) : '');
+    if (name === null) return;
+    setPicking(true);
+    try {
+      const { data: r } = await api.post('/shelf/selections', {
+        country, name, skus: [...selected],
+        filters: bulk.map(({ total, ...f }) => f),
+      });
+      setPickResult(r);
+      clearSel();
+    } catch (e) {
+      alert(e.response?.data?.error || '生成选品码失败');
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const sym = currencySymbol[country] || '$';
   const code = countries.find(c => c.name === country)?.code;
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
-  const pickCountry = (c) => update({ country: c, cat: null, page: 0 });
+  const pickCountry = (c) => update({ country: c, cat: null, page: 0, store: null, unl: false });
   const pickCategory = (c) => update({ cat: c, page: 0 });
   const search = () => update({ q: q.trim(), page: 0 });
   // 仅 BOSS：设置分类中文名（留空恢复默认译名）
@@ -126,7 +171,12 @@ export default function Catalog() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">🛍️ 产品展示</h1>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">🛍️ 产品展示</h1>
+        <button onClick={() => setPanel(v => !v)} className="btn btn-ghost border text-sm">🎯 选品上架 / 同步码</button>
+      </div>
+      {panel && <ShelfPanel onClose={() => setPanel(false)} />}
+      {pickResult && <PickResult r={pickResult} onClose={() => setPickResult(null)} />}
 
       <div className="bg-white rounded-xl shadow border p-3 flex flex-col sm:flex-row gap-2">
         <input className="field flex-1" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()}
@@ -162,18 +212,15 @@ export default function Catalog() {
           <div className="flex items-center justify-between text-sm text-gray-600">
             <span>共 <b>{data.total}</b> 个产品</span>
             <div className="flex items-center gap-3 flex-wrap justify-end">
-              {isOwner && data.rows.length > 0 && (
-                <>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={allOnPage}
-                      onChange={e => setSelected(e.target.checked ? new Set(data.rows.map(r => r.code)) : new Set())} /> 全选本页
-                  </label>
-                  {selected.size > 0 && (
-                    <button onClick={deleteSelected} disabled={deleting} className="btn btn-danger text-xs py-1 px-2 disabled:opacity-50">
-                      🗑️ {deleting ? '删除中…' : `删除所选（${selected.size}）`}
-                    </button>
-                  )}
-                </>
+              <select className="field py-1 text-xs w-auto" value={store} title="显示该店铺哪些 SKU 已上架（AI 工具下载商品报告后自动更新）"
+                onChange={e => update({ store: e.target.value || null, unl: e.target.value ? unlisted : false, page: 0 })}>
+                <option value="">店铺上架状态：不显示</option>
+                {stores.map(s => <option key={s.shop} value={s.shop}>{s.shop}（已上架 {s.sku_count}，{fmtTime(s.updated_at)}）</option>)}
+              </select>
+              {store && (
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input type="checkbox" checked={unlisted} onChange={e => update({ unl: e.target.checked, page: 0 })} /> 只看未上架
+                </label>
               )}
               <label className="inline-flex items-center gap-1 cursor-pointer">
                 <input type="checkbox" checked={inStock} onChange={e => update({ stock: e.target.checked, page: 0 })} /> 只看有库存
@@ -181,12 +228,54 @@ export default function Catalog() {
             </div>
           </div>
 
+          {/* 勾选栏：勾选本页 / 选中当前范围全部 → 生成选品码，交给 AI 工具「一键上架更新（ERP选品）」 */}
+          <div className="bg-white rounded-xl border px-3 py-2 flex items-center gap-3 flex-wrap text-sm">
+            <label className="inline-flex items-center gap-1 cursor-pointer">
+              <input type="checkbox" checked={allOnPage} disabled={!data.rows.length}
+                onChange={e => setSelected(prev => {
+                  const next = new Set(prev);
+                  data.rows.forEach(r => (e.target.checked ? next.add(r.code) : next.delete(r.code)));
+                  return next;
+                })} /> 全选本页
+            </label>
+            <button onClick={addBulk} disabled={!data.total} className="btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50"
+              title="选中当前分类 / 筛选下的全部商品（不只是本页）">
+              ☑️ 选中当前范围全部（{data.total}）
+            </button>
+            {(selCount > 0) && (
+              <>
+                <span className="text-gray-600" title="生成选品码时自动去重">
+                  已选{selected.size > 0 && <> <b>{selected.size}</b> 个</>}{selected.size > 0 && bulk.length > 0 && ' +'}{bulk.length > 0 && <> <b>{bulk.length}</b> 个范围</>}
+                </span>
+                <button onClick={makePick} disabled={picking} className="btn btn-primary text-xs py-1 px-2 disabled:opacity-50">
+                  🎯 {picking ? '生成中…' : '生成选品码'}
+                </button>
+                <button onClick={clearSel} className="text-xs text-gray-500 hover:text-red-600">清空</button>
+                {isOwner && selected.size > 0 && (
+                  <button onClick={deleteSelected} disabled={deleting} className="btn btn-danger text-xs py-1 px-2 disabled:opacity-50">
+                    🗑️ {deleting ? '删除中…' : `从总表删除勾选的（${selected.size}）`}
+                  </button>
+                )}
+              </>
+            )}
+            {bulk.length > 0 && (
+              <div className="w-full flex flex-wrap gap-1">
+                {bulk.map((f, i) => (
+                  <span key={i} className="text-xs bg-blue-50 text-blue-700 rounded px-2 py-0.5">
+                    {bulkLabel(f)}（{f.total}）
+                    <button className="ml-1 text-gray-400 hover:text-red-600" onClick={() => setBulk(b => b.filter((_, j) => j !== i))}>×</button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           {loading && <div className="p-6 text-center text-gray-400">加载中...</div>}
           {!loading && data.rows.length === 0 && <div className="p-6 text-center text-gray-400 bg-white rounded-xl border">暂无匹配产品</div>}
           {!loading && data.rows.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
               {data.rows.map(p => (
-                <div key={p.code} className="bg-white rounded-xl shadow border overflow-hidden flex flex-col">
+                <div key={p.code} className={`bg-white rounded-xl shadow border overflow-hidden flex flex-col ${selected.has(p.code) ? 'ring-2 ring-blue-500' : ''}`}>
                   <Link to={`${base}/${code}/${encodeURIComponent(p.code)}`} className="relative aspect-square bg-gray-50 block" title="查看商品详情">
                     {p.image_url
                       ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />
@@ -195,10 +284,15 @@ export default function Catalog() {
                     <span className={`absolute top-2 right-2 text-xs rounded px-1.5 text-white ${p.stock > 0 ? 'bg-red-500' : 'bg-gray-400'}`}>
                       {p.stock > 0 ? `库存 ${p.stock}` : '缺货'}
                     </span>
+                    {p.listed && <span className="absolute bottom-2 right-2 text-xs rounded px-1.5 bg-green-600 text-white">已上架</span>}
+                    {/* 勾选框放在主图上：点框只勾选，不进详情页 */}
+                    <span className="absolute bottom-2 left-2 bg-white/90 rounded p-1 leading-none"
+                      onClick={e => { e.preventDefault(); e.stopPropagation(); toggleSel(p.code); }}>
+                      <input type="checkbox" readOnly checked={selected.has(p.code)} className="w-4 h-4 cursor-pointer align-middle" title="勾选" />
+                    </span>
                   </Link>
                   <div className="p-3 flex flex-col gap-1 flex-1">
                     <div className="text-xs text-blue-600 font-mono flex items-center gap-1">
-                      {isOwner && <input type="checkbox" checked={selected.has(p.code)} onChange={() => toggleSel(p.code)} title="选中后可从销售总表删除" />}
                       SKU: {p.code}
                     </div>
                     <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.name || ''}>{p.name || '—'}</div>
@@ -275,6 +369,99 @@ function CatItem({ label, sub = null, count, active, onClick, depth = 0, arrow =
         <button type="button" onClick={onEdit} title="设置中文名"
           className="w-5 shrink-0 text-xs text-gray-300 hover:text-blue-600 opacity-0 group-hover:opacity-100">✎</button>
       )}
+    </div>
+  );
+}
+
+const fmtTime = (t) => (t ? new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+const STATUS = { pending: '待领取', claimed: '已领取', running: '上架中', done: '已完成' };
+
+function copy(text) {
+  navigator.clipboard?.writeText(text).then(() => alert('已复制'), () => prompt('复制下面的内容：', text));
+}
+
+function PickResult({ r, onClose }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-sm space-y-3" onClick={e => e.stopPropagation()}>
+        <div className="font-bold">🎯 选品码已生成</div>
+        <div className="text-3xl font-mono tracking-widest text-center text-blue-700 select-all">{r.pick_code}</div>
+        <div className="text-sm text-gray-600">
+          {r.country} · {r.sku_count} 个 SKU。在 AI 工具「一键处理 → 一键上架更新（ERP选品）」里填这个选品码运行；
+          店铺里已上架的 SKU 会自动跳过，每轮约 2000 个。最后一次使用后 7 天内有效。
+        </div>
+        <div className="flex gap-2 justify-end">
+          <button className="btn btn-primary" onClick={() => copy(r.pick_code)}>复制</button>
+          <button className="btn btn-ghost border" onClick={onClose}>关闭</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// 我的选品码 + 店铺同步码
+function ShelfPanel({ onClose }) {
+  const [key, setKey] = useState('');
+  const [rows, setRows] = useState([]);
+  const load = () => api.get('/shelf/selections').then(r => setRows(r.data.rows || [])).catch(() => setRows([]));
+  useEffect(() => { api.get('/shelf/sync-key').then(r => setKey(r.data.key)).catch(() => {}); load(); }, []);
+  const reset = async () => {
+    if (!confirm('重置后旧同步码立即失效，需要在 AI 工具里改成新码。确认重置？')) return;
+    const { data } = await api.post('/shelf/sync-key/reset');
+    setKey(data.key);
+  };
+  const del = async (id) => {
+    if (!confirm('删除这个选品码？删除后 AI 工具不能再用它。')) return;
+    await api.delete(`/shelf/selections/${id}`);
+    load();
+  };
+  const st = (s) => (s ? Object.entries({ selected: '已选', listed: '已在店铺', no_stock: '无库存', violation: '违规排除', not_in_master: '不在总表', queued: '本轮处理', remaining: '待上架' })
+    .filter(([k]) => s[k] !== undefined).map(([k, l]) => `${l} ${s[k]}`).join(' · ') : '');
+  return (
+    <div className="bg-white rounded-xl shadow border p-4 space-y-4 text-sm">
+      <div className="flex items-center justify-between">
+        <div className="font-medium">🎯 选品上架</div>
+        <button onClick={onClose} className="text-gray-400 hover:text-gray-700">✕</button>
+      </div>
+      <div className="space-y-1">
+        <div className="font-medium">店铺同步码</div>
+        <div className="text-gray-500 text-xs">
+          填到 AI 工具「一键处理 → 基础设置 → ERP 同步码」（只填一次）。之后 AI 工具每次下载商品报告，都会把该店铺已上架的 SKU 同步过来，
+          产品展示里就能按店铺看「已上架 / 未上架」。
+        </div>
+        <div className="flex items-center gap-2">
+          <code className="bg-gray-50 border rounded px-2 py-1 select-all">{key || '…'}</code>
+          <button className="btn btn-ghost border text-xs py-1" onClick={() => copy(key)}>复制</button>
+          <button className="text-xs text-gray-500 hover:text-red-600" onClick={reset}>重置</button>
+        </div>
+      </div>
+      <div className="space-y-1">
+        <div className="font-medium">我的选品码</div>
+        {!rows.length && <div className="text-gray-400">还没有。勾选商品后点「生成选品码」。</div>}
+        {rows.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead><tr className="text-left text-gray-500"><th className="py-1">选品码</th><th>名称</th><th>国家</th><th>SKU</th><th>状态</th><th>进度</th><th>更新</th><th></th></tr></thead>
+              <tbody>
+                {rows.map(r => (
+                  <tr key={r.id} className="border-t">
+                    <td className="py-1 font-mono">
+                      <button className="hover:text-blue-600" title="复制" onClick={() => copy(r.pick_code)}>{r.pick_code}</button>
+                    </td>
+                    <td>{r.name || '—'}</td>
+                    <td>{r.country}</td>
+                    <td>{r.sku_count}</td>
+                    <td>{r.expired ? <span className="text-gray-400">已过期</span> : (STATUS[r.status] || r.status)}{r.last_shop ? `（${r.last_shop}）` : ''}</td>
+                    <td className="text-gray-500">{st(r.stats)}</td>
+                    <td className="text-gray-500">{fmtTime(r.updated_at)}</td>
+                    <td><button className="text-gray-400 hover:text-red-600" onClick={() => del(r.id)}>删除</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -4,6 +4,7 @@ const { authRequired } = require('../middleware/auth');
 const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
 const { displayPath, zhLeaf, zhPath } = require('../categoryI18n');
+const { buildScope, Q_HAS_MASTER } = require('../catalogScope');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
@@ -14,13 +15,14 @@ router.use(authRequired);
 const COUNTRY_TO_CODE = { 美国: 'US', 英国: 'GB', 德国: 'DE', 法国: 'FR', 荷兰: 'NL', 意大利: 'IT', 西班牙: 'ES', 波兰: 'PL' };
 const COUNTRY_CODE_TO_NAME = Object.fromEntries(Object.entries(COUNTRY_TO_CODE).map(([k, v]) => [v, k]));
 function resolveCountry(input) {
+  // 也认 AI 工具的 UK
+  if (String(input || '').trim().toUpperCase() === 'UK') return '英国';
   const s = String(input || '').trim();
   if (COUNTRY_TO_CODE[s]) return s;
   return COUNTRY_CODE_TO_NAME[s.toUpperCase()] || null;
 }
 
 const Q_MARKUP = db.prepare('SELECT markup_pct FROM country_markup WHERE country = ?');
-const Q_HAS_MASTER = db.prepare('SELECT 1 FROM country_master_uploads WHERE country = ? LIMIT 1');
 const Q_ZH = db.prepare('SELECT category, zh FROM category_zh WHERE country = ?');
 const zhOverrides = (country) => new Map(Q_ZH.all(country).map(r => [r.category, r.zh]));
 const Q_STATS = db.prepare('SELECT category, total, in_stock FROM product_category_stats WHERE country = ? ORDER BY total DESC');
@@ -90,42 +92,20 @@ router.get('/', (req, res) => {
   const inStock = req.query.in_stock === '1';
   const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 60);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-
-  // 有总表：以总表为主表（白名单 + 资料 + 分类），JOIN 库存表取库存/价格；
-  // 没总表：直接查库存表（API 同步的名称/分类）。分类条件写成 x.category = ? 才能走对应排序索引。
-  const hasMaster = !!Q_HAS_MASTER.get(country);
-  const t = hasMaster ? 'm' : 'p';
-  const key = hasMaster ? 'm.sku' : 'p.code';
-  const conds = [`${t}.country = ?`];
-  const args = [country];
-  if (category === '') conds.push(`(${t}.category IS NULL OR ${t}.category = '')`);
-  else if (category !== null) {
-    // 任意一级分类：第一级用 x.category = ? 走排序索引，更深层级再按分类路径前缀过滤
-    const parts = category.split(' > ');
-    conds.push(`${t}.category = ?`); args.push(parts[0]);
-    if (parts.length > 1) {
-      const pathExpr = hasMaster ? 'm.category_path' : "REPLACE(p.category_path, '/', ' > ')";
-      conds.push(`(${pathExpr} = ? OR substr(${pathExpr}, 1, ?) = ?)`);
-      args.push(category, category.length + 3, `${category} > `);
-    }
-  }
-  if (inStock) conds.push('p.stock > 0');
-  if (q) {
-    conds.push(hasMaster ? '(m.sku LIKE ? OR m.title LIKE ?)' : '(p.code LIKE ? OR p.name LIKE ?)');
-    args.push(`%${q}%`, `%${q}%`);
-  }
-  const from = hasMaster
-    ? `FROM country_master_skus m JOIN dropxl_products p ON p.country = m.country AND p.code = m.sku WHERE ${conds.join(' AND ')}`
-    : `FROM dropxl_products p WHERE ${conds.join(' AND ')}`;
+  // 店铺上架状态：store = AI 工具回传的店铺名（只看自己账号的）；unlisted=1 只看该店铺没上架的
+  const store = String(req.query.store || '').trim();
+  const unlisted = !!store && req.query.unlisted === '1';
+  const sc = buildScope(country, { q, category, inStock, userId: req.user.id, store, unlisted });
+  const { hasMaster, key } = sc;
 
   const rows = db.prepare(`
     SELECT ${key} AS code, ${hasMaster ? 'COALESCE(m.title, p.name)' : 'p.name'} AS name,
            ${hasMaster ? 'm.category_path' : 'p.category_path'} AS category_path,
            p.stock, p.b2b_price, ${hasMaster ? 'COALESCE(m.image_url, p.image_url)' : 'p.image_url'} AS image_url
-    ${from}
+    ${sc.from}
     ORDER BY CAST(${key} AS INTEGER) ASC, ${key} ASC
     LIMIT ? OFFSET ?
-  `).all(...args, limit, offset);
+  `).all(...sc.fromArgs, limit, offset);
 
   // 总数：无关键词搜索时读分类计数快照；快照尚未生成或有关键词时才实时计数
   let total = null;
@@ -134,9 +114,19 @@ router.get('/', (req, res) => {
     if (stats.length) {
       const pick = category === null ? stats.filter(s => isTopLevel(s.category)) : stats.filter(s => s.category === category);
       total = pick.reduce((s, r) => s + (inStock ? r.in_stock : r.total), 0);
+      // 只看未上架：快照总数 − 本范围内该店铺已上架数（从已上架表出发计数，不扫整个分类）
+      if (unlisted) total = Math.max(0, total - db.prepare(sc.listedCountSql).get(...sc.listedCountArgs).c);
     }
   }
-  if (total === null) total = db.prepare(`SELECT COUNT(*) AS c ${from}`).get(...args).c;
+  if (total === null) total = db.prepare(`SELECT COUNT(*) AS c ${sc.from}`).get(...sc.fromArgs).c;
+
+  // 当前页哪些已在该店铺上架（最多 60 个主键查询）
+  let listed = new Set();
+  if (store && rows.length) {
+    const ph = rows.map(() => '?').join(',');
+    listed = new Set(db.prepare(`SELECT code FROM store_listed_skus WHERE user_id = ? AND shop = ? AND country = ? AND code IN (${ph})`)
+      .all(req.user.id, store, country, ...rows.map(r => r.code)).map(r => r.code));
+  }
 
   const factor = priceFactor(country);
   res.json({
@@ -145,8 +135,20 @@ router.get('/', (req, res) => {
     rows: rows.map(({ b2b_price, ...r }) => ({
       ...r, name: brandText(r.name), category_path: brandText(r.category_path),
       price: toPrice(b2b_price, factor),
+      ...(store ? { listed: listed.has(r.code) } : {}),
     })),
   });
 });
 
+// 当前账号在某国家有上架数据的店铺（AI 工具下载商品报告后回传）
+router.get('/stores', (req, res) => {
+  const country = resolveCountry(req.query.country);
+  if (!country) return res.status(400).json({ error: '请选择国家' });
+  res.json({
+    stores: db.prepare('SELECT shop, sku_count, report_name, updated_at FROM store_listed_meta WHERE user_id = ? AND country = ? ORDER BY shop')
+      .all(req.user.id, country),
+  });
+});
+
 module.exports = router;
+module.exports.resolveCountry = resolveCountry;

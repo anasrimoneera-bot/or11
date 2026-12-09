@@ -512,6 +512,45 @@ ensureColumn('aftersales_messages', 'recalled', 'INTEGER DEFAULT 0');
 // 确认采购（转入待发货）的时间：订单列表据此给 12 小时内新确认的订单显示「新」标识
 ensureColumn('purchase_orders', 'confirmed_at', 'TEXT');
 
+// ERP 选品 → AI 工具一键上架（选品码）+ 店铺已上架 SKU（AI 工具下载商品报告后回传）
+// shelf_sync_key：用户的「店铺同步码」，填进 AI 工具后它下载商品报告时把已上架 SKU 回传到本账号
+ensureColumn('users', 'shelf_sync_key', 'TEXT');
+db.exec(`
+CREATE TABLE IF NOT EXISTS shelf_selections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  country TEXT NOT NULL,
+  pick_code TEXT NOT NULL UNIQUE,
+  name TEXT,
+  skus TEXT NOT NULL,
+  sku_count INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  stats TEXT,
+  last_shop TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  claimed_at TEXT,
+  updated_at TEXT,
+  expires_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shelf_selections_user ON shelf_selections(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS store_listed_skus (
+  user_id INTEGER NOT NULL,
+  shop TEXT NOT NULL,
+  country TEXT NOT NULL,
+  code TEXT NOT NULL,
+  PRIMARY KEY (user_id, shop, country, code)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS store_listed_meta (
+  user_id INTEGER NOT NULL,
+  shop TEXT NOT NULL,
+  country TEXT NOT NULL,
+  sku_count INTEGER DEFAULT 0,
+  report_name TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (user_id, shop, country)
+);
+`);
+
 // 已有跟踪号却仍停在「待发货」的订单，启动时统一转为「已发货」（之后由同步/填写跟踪号时逐单维护）。
 // 只在主进程跑一次：子进程（workers）也会加载本文件，有 process.send 的是 fork 出来的子进程
 if (!process.send) db.prepare("UPDATE purchase_orders SET status = 'shipped', updated_at = CURRENT_TIMESTAMP WHERE status = 'pending_shipment' AND COALESCE(tracking_no, '') <> ''").run();
