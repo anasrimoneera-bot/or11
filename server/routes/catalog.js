@@ -3,6 +3,7 @@ const db = require('../db');
 const { authRequired } = require('../middleware/auth');
 const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
+const { zhLeaf, zhPath } = require('../categoryI18n');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
@@ -20,6 +21,8 @@ function resolveCountry(input) {
 
 const Q_MARKUP = db.prepare('SELECT markup_pct FROM country_markup WHERE country = ?');
 const Q_HAS_MASTER = db.prepare('SELECT 1 FROM country_master_uploads WHERE country = ? LIMIT 1');
+const Q_ZH = db.prepare('SELECT category, zh FROM category_zh WHERE country = ?');
+const zhOverrides = (country) => new Map(Q_ZH.all(country).map(r => [r.category, r.zh]));
 const Q_STATS = db.prepare('SELECT category, total, in_stock FROM product_category_stats WHERE country = ? ORDER BY total DESC');
 const priceFactor = (country) => vatFactor(country) * (1 + (Number(Q_MARKUP.get(country)?.markup_pct) || 0) / 100);
 const toPrice = (b2b, factor) => Math.round((Number(b2b) || 0) * factor * 100) / 100;
@@ -32,11 +35,13 @@ router.get('/categories', (req, res) => {
   const country = resolveCountry(req.query.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
   const rows = Q_STATS.all(country);
+  const overrides = zhOverrides(country);
   const top = rows.filter(r => isTopLevel(r.category));
   res.json({
     total: top.reduce((s, r) => s + r.total, 0),
     in_stock: top.reduce((s, r) => s + r.in_stock, 0),
-    categories: rows.map(r => ({ name: r.category, label: brandText(r.category), total: r.total, in_stock: r.in_stock })),
+    // zh：该级分类的中文名（没有译名时为 null，前端显示原文）
+    categories: rows.map(r => ({ name: r.category, label: brandText(r.category), zh: zhLeaf(country, r.category, overrides), total: r.total, in_stock: r.in_stock })),
   });
 });
 
@@ -57,11 +62,13 @@ router.get('/item', (req, res) => {
   let images = [];
   try { images = r.images ? JSON.parse(r.images) : []; } catch { images = []; }
   if (!images.length) images = [r.image_url || r.api_image].filter(Boolean);
+  const categoryPath = r.category_path || (r.api_category ? r.api_category.split('/').join(' > ') : null);
   res.json({
     country,
     code: r.code,
     name: brandText(r.title || r.name),
-    category_path: brandText(r.category_path || (r.api_category ? r.api_category.split('/').join(' > ') : null)),
+    category_path: brandText(categoryPath),
+    category_zh: zhPath(country, categoryPath, zhOverrides(country)),
     properties: brandText(r.properties),
     description: brandText(r.description),
     images,

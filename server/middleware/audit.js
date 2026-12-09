@@ -45,6 +45,7 @@ const ACTIONS = [
   { re: /^PUT \/products\/country-markup\/[^/]+$/, action: '修改国家加价百分比', target: 'country_markup' },
   { re: /^PUT \/products\/country-vat\/[^/]+$/, action: '修改国家增值税率', target: 'country_vat' },
   { re: /^POST \/products\/master-delete\/[^/]+$/, action: '从销售总表删除商品', target: 'master' },
+  { re: /^PUT \/products\/category-zh\/[^/]+$/, action: '设置分类中文名', target: 'category' },
 ];
 
 function describe(method, path) {

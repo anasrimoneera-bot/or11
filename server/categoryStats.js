@@ -3,7 +3,12 @@
 // 由商品同步、总表导入子进程在写完数据后调用（传入各自的 db 连接，不在主进程里跑）。
 // category 列存的是分类路径前缀（「A」「A > B」「A > B > C」…），每一级都有计数，供分类树逐级显示；
 // '' 表示未分类。上传了总表的国家只统计总表白名单里的 SKU、分类取总表，与产品展示列表一致。
+const { repairStoredCategories } = require('./categoryI18n');
+
 function refreshCategoryStats(db, country) {
+  // 先把上游写成「?」的分类名修好（M?bel → Möbel），计数按修好后的分类算
+  const fixed = repairStoredCategories(db, country);
+  if (fixed) console.log(`[category-stats] ${country} 修复乱码分类 ${fixed} 行`);
   const hasMaster = db.prepare('SELECT 1 FROM country_master_uploads WHERE country = ? LIMIT 1').get(country);
   const rows = db.prepare(`
     SELECT ${hasMaster ? 'm.category_path' : "REPLACE(p.category_path, '/', ' > ')"} AS path,

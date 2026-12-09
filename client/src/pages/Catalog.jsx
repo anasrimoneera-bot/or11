@@ -85,6 +85,17 @@ export default function Catalog() {
   const pickCountry = (c) => update({ country: c, cat: null, page: 0 });
   const pickCategory = (c) => update({ cat: c, page: 0 });
   const search = () => update({ q: q.trim(), page: 0 });
+  // 仅 BOSS：设置分类中文名（留空恢复默认译名）
+  const editZh = async (node) => {
+    const v = prompt(`「${node.label}」的中文名（留空恢复默认译名）：`, node.zh || '');
+    if (v === null) return;
+    try {
+      await api.put(`/admin/products/category-zh/${encodeURIComponent(country)}`, { category: node.path, zh: v.trim() });
+      loadCats();
+    } catch (e) {
+      alert(e.response?.data?.error || '保存失败');
+    }
+  };
 
   // 分类树：接口返回每一级路径前缀（「A」「A > B」…）及计数，按「 > 」拼成父子关系
   const tree = useMemo(() => buildTree(cats.categories), [cats]);
@@ -132,7 +143,7 @@ export default function Catalog() {
           <select className="field w-full" value={category ?? '__all'} onChange={e => pickCategory(e.target.value === '__all' ? null : e.target.value)}>
             <option value="__all">全部产品 ({cats.total})</option>
             {mobileOptions.map(({ node, depth }) => (
-              <option key={node.path} value={node.path}>{'\u00A0\u00A0'.repeat(depth)}{depth ? '└ ' : ''}{node.label || '其他'} ({node.total})</option>
+              <option key={node.path} value={node.path}>{'\u00A0\u00A0'.repeat(depth)}{depth ? '└ ' : ''}{node.zh || node.label || '其他'} ({node.total})</option>
             ))}
           </select>
         </div>
@@ -141,7 +152,8 @@ export default function Catalog() {
           <div className="p-2 space-y-0.5">
             <CatItem label="全部产品" count={cats.total} depth={0} active={category === null} onClick={() => pickCategory(null)} />
             {tree.roots.map(n => (
-              <CatNode key={n.path} node={n} depth={0} selected={category} expanded={expanded} onToggle={toggle} onPick={pickCategory} />
+              <CatNode key={n.path} node={n} depth={0} selected={category} expanded={expanded} onToggle={toggle} onPick={pickCategory}
+                onEditZh={isOwner ? editZh : null} />
             ))}
           </div>
         </aside>
@@ -214,7 +226,7 @@ function buildTree(list) {
   const byPath = new Map();
   for (const c of list) {
     const segs = c.label ? c.label.split(' > ') : [];
-    byPath.set(c.name, { path: c.name, label: segs[segs.length - 1] || '', total: c.total, children: [] });
+    byPath.set(c.name, { path: c.name, label: segs[segs.length - 1] || '', zh: c.zh || '', total: c.total, children: [] });
   }
   const roots = [];
   for (const n of byPath.values()) {
@@ -227,33 +239,42 @@ function buildTree(list) {
   return { roots, byPath };
 }
 
-function CatNode({ node, depth, selected, expanded, onToggle, onPick }) {
+function CatNode({ node, depth, selected, expanded, onToggle, onPick, onEditZh }) {
   const open = expanded.has(node.path);
   const hasChildren = node.children.length > 0;
   return (
     <>
-      <CatItem label={node.label || '其他'} count={node.total} depth={depth} active={selected === node.path}
+      {/* 有中文译名时中文为主、原文小字在下 */}
+      <CatItem label={node.zh || node.label || '其他'} sub={node.zh ? node.label : null} count={node.total} depth={depth} active={selected === node.path}
         arrow={hasChildren ? (open ? '▾' : '▸') : null}
         onArrow={() => onToggle(node.path)}
+        onEdit={onEditZh && node.path ? () => onEditZh(node) : null}
         onClick={() => { onPick(node.path); if (hasChildren && !open) onToggle(node.path); }} />
       {open && node.children.map(c => (
-        <CatNode key={c.path} node={c} depth={depth + 1} selected={selected} expanded={expanded} onToggle={onToggle} onPick={onPick} />
+        <CatNode key={c.path} node={c} depth={depth + 1} selected={selected} expanded={expanded} onToggle={onToggle} onPick={onPick} onEditZh={onEditZh} />
       ))}
     </>
   );
 }
 
-function CatItem({ label, count, active, onClick, depth = 0, arrow = null, onArrow }) {
+function CatItem({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null }) {
   return (
-    <div className={`flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-blue-50 text-blue-700 font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
+    <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-blue-50 text-blue-700 font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
       style={{ paddingLeft: 4 + depth * 14 }}>
       <button type="button" onClick={onArrow} disabled={!arrow}
         className="w-5 h-7 shrink-0 text-gray-400 hover:text-gray-700 disabled:cursor-default">{arrow}</button>
-      <button type="button" onClick={onClick} title={label}
+      <button type="button" onClick={onClick} title={sub ? `${label}（${sub}）` : label}
         className="flex-1 min-w-0 flex items-center justify-between gap-2 py-2 pr-2 text-left">
-        <span className="truncate">{label}</span>
+        <span className="min-w-0">
+          <span className="block truncate">{label}</span>
+          {sub && <span className="block truncate text-[11px] leading-tight text-gray-400 font-normal">{sub}</span>}
+        </span>
         <span className="text-xs bg-gray-100 rounded-full px-2 shrink-0">{count}</span>
       </button>
+      {onEdit && (
+        <button type="button" onClick={onEdit} title="设置中文名"
+          className="w-5 shrink-0 text-xs text-gray-300 hover:text-blue-600 opacity-0 group-hover:opacity-100">✎</button>
+      )}
     </div>
   );
 }

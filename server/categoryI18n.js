@@ -1,0 +1,134 @@
+// 商品分类：修复乱码（ä/ö/ü/ß 等被上游写成「?」，如 M?bel → Möbel）+ 中文翻译。
+// 供应商分类就是 Google 商品分类（Google Product Taxonomy），各语言版本按分类 ID 一一对应；
+// data/category-taxonomy.json 存各语言的分类名（按 ID 对齐，parent 为父级下标）和中文名。
+const TAX = require('./data/category-taxonomy.json');
+
+const LANG_OF_COUNTRY = { 美国: 'en', 英国: 'en', 德国: 'de', 法国: 'fr', 荷兰: 'nl', 意大利: 'it', 西班牙: 'es', 波兰: 'pl' };
+const SEP = ' > ';
+
+// 乱码比对键：非 ASCII 字符和「?」都记成「?」，于是 M?bel、Möbel 得到同一个键
+const qKey = (s) => String(s).replace(/[^\x00-\x7F]|\?/g, '?');
+// 只在唯一时记录；同键不同值记成 null（有歧义就不猜）
+const putUnique = (m, k, v) => { if (!m.has(k)) m.set(k, v); else if (m.get(k) !== v) m.set(k, null); };
+
+// 含非 ASCII 字母的单词（≥3 个字符），按长度从长到短：用来修复分类表里没有的名称（如 TV-M?bel）
+function wordList(names) {
+  const m = new Map();
+  for (const n of names) {
+    for (const w of String(n).split(/[^\p{L}]+/u)) {
+      if (w.length >= 3 && /[^\x00-\x7F]/.test(w)) m.set(w.toLowerCase(), w.toLowerCase());
+    }
+  }
+  return [...m.values()].sort((a, b) => b.length - a.length).map(w => ({ q: qKey(w), w }));
+}
+// 按单词片段修复「?」：片段和已知单词对得上、且覆盖到「?」时，用该单词的字母替换「?」
+function fixByWords(seg, words) {
+  const low = qKey(seg).toLowerCase();
+  const chars = seg.split('');
+  for (const { q, w } of words) {
+    for (let at = low.indexOf(q); at >= 0; at = low.indexOf(q, at + 1)) {
+      for (let j = 0; j < q.length; j++) {
+        if (chars[at + j] !== '?') continue;
+        const wordStart = at + j === 0 || !/\p{L}/u.test(chars[at + j - 1]);
+        chars[at + j] = wordStart ? w[j].toUpperCase() : w[j];
+      }
+    }
+    if (!chars.includes('?')) break;
+  }
+  return chars.join('');
+}
+
+const cache = new Map();
+function dict(lang) {
+  if (cache.has(lang)) return cache.get(lang);
+  const names = TAX[lang];
+  const d = { pathZh: new Map(), leafZh: new Map(), qPath: new Map(), qLeaf: new Map(), words: wordList(names || []) };
+  if (names) {
+    const paths = [];
+    names.forEach((name, i) => {
+      const p = TAX.parent[i];
+      paths[i] = p >= 0 ? paths[p] + SEP + name : name;
+    });
+    paths.forEach((path, i) => {
+      d.pathZh.set(path, TAX.zh[i]);
+      putUnique(d.leafZh, names[i], TAX.zh[i]);
+      putUnique(d.qPath, qKey(path), path);
+      putUnique(d.qLeaf, qKey(names[i]), names[i]);
+    });
+  }
+  cache.set(lang, d);
+  return d;
+}
+const dictOf = (country) => dict(LANG_OF_COUNTRY[country] || 'en');
+
+// 修复分类路径（「A > B > C」）里的「?」。依次：按整条路径前缀匹配分类表 → 按单级名称匹配 →
+// 该国已有的正确分类名（extra.seg：qKey → 名称）→ 按单词片段修复（分类表 + 该国分类里的单词）；
+// 都对不上的「?」保持原样。
+function repairPath(country, path, extra) {
+  if (!path || !path.includes('?')) return path;
+  const d = dictOf(country);
+  const segs = path.split(SEP);
+  for (let i = 0; i < segs.length; i++) {
+    if (!segs[i].includes('?')) continue;
+    const k = qKey(segs[i]);
+    const full = d.qPath.get(qKey(segs.slice(0, i + 1).join(SEP)));
+    const fix = (full && full.split(SEP)[i]) || d.qLeaf.get(k) || extra?.seg.get(k);
+    if (fix) segs[i] = fix;
+    else {
+      segs[i] = fixByWords(segs[i], d.words);
+      if (segs[i].includes('?') && extra) segs[i] = fixByWords(segs[i], extra.words);
+    }
+  }
+  return segs.join(SEP);
+}
+
+// 分类路径最后一级的中文名：BOSS 手工设置（overrides：完整路径 → 中文）优先，
+// 其次整条路径匹配分类词典，再按最后一级名称找（名称唯一时）；找不到返回 null
+function zhLeaf(country, path, overrides) {
+  if (!path) return null;
+  const d = dictOf(country);
+  return overrides?.get(path) || d.pathZh.get(path) || d.leafZh.get(path.split(SEP).pop()) || null;
+}
+
+// 路径每一级的中文名（没有译名的那一级为 null）
+function zhPath(country, path, overrides) {
+  if (!path) return [];
+  const segs = path.split(SEP);
+  return segs.map((_, i) => zhLeaf(country, segs.slice(0, i + 1).join(SEP), overrides));
+}
+
+// 修复库里该国所有带「?」的分类（总表 + 库存表），在子进程里调用（扫该国全部行）
+function repairStoredCategories(db, country) {
+  // 该国已有的正确分类名 / 单词，作为分类表之外的兜底词库
+  const seg = new Map();
+  const names = [];
+  const addSegs = (path, sep) => {
+    for (const x of String(path || '').split(sep).map(t => t.trim())) {
+      if (x && !x.includes('?')) { putUnique(seg, qKey(x), x); names.push(x); }
+    }
+  };
+  for (const r of db.prepare('SELECT DISTINCT category_path FROM country_master_skus WHERE country = ?').iterate(country)) addSegs(r.category_path, SEP);
+  for (const r of db.prepare('SELECT DISTINCT category_path FROM dropxl_products WHERE country = ?').iterate(country)) addSegs(r.category_path, '/');
+  const extra = { seg, words: wordList(names) };
+
+  let fixed = 0;
+  const run = (table, key, sep) => {
+    const rows = db.prepare(`SELECT ${key} AS k, category_path FROM ${table} WHERE country = ? AND category_path LIKE '%?%'`).all(country);
+    const upd = db.prepare(`UPDATE ${table} SET category_path = ?, category = ? WHERE country = ? AND ${key} = ?`);
+    db.transaction(() => {
+      for (const r of rows) {
+        const segs = r.category_path.split(sep).map(s => s.trim());
+        const next = repairPath(country, segs.join(SEP), extra);
+        if (next === segs.join(SEP)) continue;
+        const nextSegs = next.split(SEP);
+        upd.run(nextSegs.join(sep), nextSegs[0], country, r.k);
+        fixed++;
+      }
+    })();
+  };
+  run('country_master_skus', 'sku', SEP);
+  run('dropxl_products', 'code', '/');
+  return fixed;
+}
+
+module.exports = { repairPath, zhLeaf, zhPath, repairStoredCategories };
