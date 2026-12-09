@@ -34,7 +34,6 @@ function lazyWithRetry(importer) {
   });
 }
 
-const AdminApiTest = lazyWithRetry(() => import('./pages/admin/AdminApiTest.jsx'));
 const AdminStaff = lazyWithRetry(() => import('./pages/admin/AdminStaff.jsx'));
 const AdminProducts = lazyWithRetry(() => import('./pages/admin/AdminProducts.jsx'));
 const AdminSettings = lazyWithRetry(() => import('./pages/admin/AdminSettings.jsx'));
@@ -87,7 +86,6 @@ export default function App() {
             {(user?.is_owner || perms.includes('purchase')) && <Route path="/admin/purchase" element={<PurchaseProducts />} />}
             {(user?.is_owner || perms.includes('downloads')) && <Route path="/admin/downloads" element={<Downloads />} />}
             {user?.is_owner && <Route path="/admin/staff" element={<Lazy><AdminStaff /></Lazy>} />}
-            {user?.is_owner && <Route path="/admin/api-test" element={<Lazy><AdminApiTest /></Lazy>} />}
             {(user?.is_owner || perms.includes('products')) && <Route path="/admin/products" element={<Lazy><AdminProducts /></Lazy>} />}
             {(user?.is_owner || perms.includes('settings')) && <Route path="/admin/settings" element={<Lazy><AdminSettings user={user} /></Lazy>} />}
             {(user?.is_owner || perms.includes('finance')) && <Route path="/admin/finance" element={<Lazy><AdminFinance /></Lazy>} />}

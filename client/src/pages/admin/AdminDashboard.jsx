@@ -30,7 +30,6 @@ export default function AdminDashboard() {
             <li>用户提交采购订单后会立即调用供应商接口创建订单，结果显示在「订单审核」</li>
             <li>管理员在「订单审核」填写采购价格 + 汇率，确认后系统从用户余额扣除对应金额</li>
             <li>用户提交售后工单后由管理员在「售后管理」与供应商对接，处理完毕后可一键退款到用户余额</li>
-            <li>「供应商接口测试」页面可发送测试请求查看接口实际响应</li>
           </ul>
         ) : (
           <ul className="list-disc list-inside text-sm space-y-2 text-gray-700">

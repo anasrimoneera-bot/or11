@@ -23,7 +23,6 @@ const adminMenu = [
   { to: '/admin/catalog', icon: '🛍️', label: '产品展示' },
   { to: '/admin/downloads', icon: '⬇️', label: 'AI工具安装包', perm: 'downloads' },
   { to: '/admin/staff', icon: '🛡️', label: '管理员', ownerOnly: true },
-  { to: '/admin/api-test', icon: '🧪', label: '供应商接口测试', ownerOnly: true },
   { to: '/admin/products', icon: '📦', label: '商品库存价格管理', perm: 'products' },
   { to: '/admin/finance', icon: '💰', label: '财务管理', perm: 'finance' },
   { to: '/admin/recharges', icon: '🧾', label: '充值审核', ownerOnly: true },

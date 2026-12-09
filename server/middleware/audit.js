@@ -33,8 +33,6 @@ const ACTIONS = [
   { re: /^DELETE \/staff\/(\d+)$/, action: '删除员工账号', target: 'staff' },
   { re: /^POST \/staff\/(\d+)\/reset-password$/, action: '重置员工密码', target: 'staff' },
   { re: /^PUT \/staff\/(\d+)\/permissions$/, action: '设置管理员功能权限', target: 'staff' },
-  // 测试
-  { re: /^POST \/test-dropxl$/, action: 'DropXL API 测试' },
   // 系统设置
   { re: /^PUT \/settings$/, action: '修改系统设置', target: 'settings' },
   // 导出 DropXL 采购模板

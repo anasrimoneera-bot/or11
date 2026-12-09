@@ -62,12 +62,6 @@ async function listOrders(params = {}, country = null) {
   return data;
 }
 
-async function getOrder(id, country = null) {
-  const client = country ? createClient(country) : defaultClient;
-  const { data } = await client.get(`/orders/${id}`);
-  return data;
-}
-
 async function createOrder(payload, country = null) {
   const client = country ? createClient(country) : defaultClient;
   const { data } = await client.post('/orders', payload);
@@ -78,17 +72,6 @@ async function listProducts(params = {}, country = null) {
   const client = country ? createClient(country) : defaultClient;
   const { data } = await client.get('/products', { params });
   return data;
-}
-
-async function getAccountInfo(country = null) {
-  const client = country ? createClient(country) : defaultClient;
-  try {
-    const { data } = await client.get('/account');
-    return data;
-  } catch (e) {
-    if (e.status === 404) return null;
-    throw e;
-  }
 }
 
 // 测试凭据有效性：调一次 limit=1 的 listProducts，能返回数据就算通过
@@ -119,10 +102,8 @@ function extractRealAmountUSD(resp) {
 
 module.exports = {
   listOrders,
-  getOrder,
   createOrder,
   listProducts,
-  getAccountInfo,
   testCredentials,
   createClient,
   getAccount,

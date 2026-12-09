@@ -564,22 +564,6 @@ router.post('/orders/:id/confirm', async (req, res) => {
   }
 });
 
-// 测试 DropXL API 连接 - 用于初版调试响应格式（仅店主可见，避免员工窥探真实价格）
-router.post('/test-dropxl', ownerRequired, async (req, res) => {
-  const { action = 'list_orders', params = {} } = req.body || {};
-  try {
-    let data;
-    if (action === 'list_orders') data = await dropxl.listOrders(params);
-    else if (action === 'list_products') data = await dropxl.listProducts(params);
-    else if (action === 'get_order') data = await dropxl.getOrder(params.id);
-    else if (action === 'account') data = await dropxl.getAccountInfo();
-    else return res.status(400).json({ error: '不支持的 action' });
-    res.json({ ok: true, action, response: data });
-  } catch (e) {
-    res.status(502).json({ ok: false, action, error: e.message, status: e.status, detail: e.data });
-  }
-});
-
 router.post('/orders/:id/reject', (req, res) => {
   const { reason } = req.body || {};
   const order = db.prepare('SELECT id, user_id, order_no FROM purchase_orders WHERE id = ?').get(req.params.id);
