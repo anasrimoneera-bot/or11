@@ -10,6 +10,7 @@ const { authRequired, adminRequired, ownerRequired } = require('../middleware/au
 const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
 const { setAudit } = require('../middleware/audit');
+const { displayPath } = require('../categoryI18n');
 
 const router = express.Router();
 // 商品库存价格管理：店主 + 管理员可访问（分销商无 admin 权限，进不来）
@@ -606,13 +607,15 @@ function runMasterImportWorker(job, startMsg, workerFile = 'masterImport.js') {
 router.put('/category-zh/:country', ownerRequired, (req, res) => {
   const country = resolveCountry(req.params.country);
   if (!country) return res.status(400).json({ error: '不支持的国家' });
-  const category = String(req.body?.category || '').trim();
+  const raw = String(req.body?.category || '').trim();
   const zh = String(req.body?.zh || '').trim();
-  if (!category) return res.status(400).json({ error: '缺少分类' });
+  if (!raw) return res.status(400).json({ error: '缺少分类' });
   if (zh.length > 50) return res.status(400).json({ error: '中文名最多 50 个字' });
-  if (!db.prepare('SELECT 1 FROM product_category_stats WHERE country = ? AND category = ?').get(country, category)) {
+  if (!db.prepare('SELECT 1 FROM product_category_stats WHERE country = ? AND category = ?').get(country, raw)) {
     return res.status(404).json({ error: '分类不存在' });
   }
+  // 按修好乱码后的分类名存，库里存量数据修复后仍然对得上
+  const category = displayPath(country, raw);
   if (zh) {
     db.prepare(`INSERT INTO category_zh (country, category, zh, updated_by) VALUES (?, ?, ?, ?)
       ON CONFLICT(country, category) DO UPDATE SET zh = excluded.zh, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`)
