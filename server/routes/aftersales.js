@@ -3,6 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const db = require('../db');
+const { attachOrderSkus } = require('../orderSkus');
 const { authRequired, authOrTicket, signTicket } = require('../middleware/auth');
 
 const router = express.Router();
@@ -28,7 +29,9 @@ const storage = multer.diskStorage({
 const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 } });
 
 // 管理员备注 / 管理员侧未读标记仅供管理员内部使用，不返回给分销商
-const forDistributor = ({ admin_note, admin_unread, ...t }) => t;
+const forDistributor = ({ admin_note, admin_unread, _po_id, _po_country, ...t }) => t;
+// 工单列表附关联订单的 SKU 商品主图（sku_images）：按订单号唯一索引点查本人订单，只取 id/国家
+const Q_TICKET_ORDER = db.prepare('SELECT id, country FROM purchase_orders WHERE order_no = ? AND user_id = ?');
 
 router.get('/', authRequired, (req, res) => {
   const { q, status, country, limit = 20, offset = 0 } = req.query;
@@ -43,6 +46,11 @@ router.get('/', authRequired, (req, res) => {
   const where = 'WHERE ' + conds.join(' AND ');
   const rows = db.prepare(`SELECT * FROM aftersales_tickets ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args, Number(limit), Number(offset));
   const total = db.prepare(`SELECT COUNT(*) AS c FROM aftersales_tickets ${where}`).get(...args).c;
+  for (const t of rows) {
+    const po = t.order_no ? Q_TICKET_ORDER.get(t.order_no, req.user.id) : null;
+    if (po) { t._po_id = po.id; t._po_country = po.country; }
+  }
+  attachOrderSkus(rows, { idKey: '_po_id', countryKey: '_po_country' });
   res.json({ rows: rows.map(forDistributor), total });
 });
 

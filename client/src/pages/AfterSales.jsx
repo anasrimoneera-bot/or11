@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../api';
+import SkuThumbs from '../components/SkuThumbs.jsx';
 
 const CURRENCY_BY_COUNTRY = { 美国: 'USD', 英国: 'GBP', 德国: 'EUR', 法国: 'EUR', 荷兰: 'EUR', 意大利: 'EUR', 西班牙: 'EUR', 波兰: 'PLN' };
 const CURRENCY_SYMBOL = { USD: '$', EUR: '€', GBP: '£', PLN: 'zł' };
@@ -67,16 +68,19 @@ export default function AfterSales() {
           {list.map(t => (
             <div key={t.id} className="border rounded-lg p-4 hover:shadow">
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="font-semibold">
-                    售后申请 - {t.reason || '其他原因'}
-                    <span className="ml-2 badge bg-yellow-100 text-yellow-700">{t.priority || '中优先级'}</span>
-                    {t.has_new_message ? <span className="ml-2 badge bg-blue-100 text-blue-700">有新消息</span> : null}
-                  </div>
-                  <div className="text-sm text-gray-600 mt-1">订单号: <span className="font-mono">{t.order_no || '-'}</span> &nbsp; 国家: {t.country || '-'}</div>
-                  <div className="text-sm text-gray-700 mt-1 whitespace-pre-wrap">{t.description}</div>
-                  <div className="text-xs text-gray-400 mt-2">
-                    创建: {t.created_at} &nbsp; 更新: {t.updated_at}
+                <div className="flex-1 min-w-0 flex gap-3">
+                  <SkuThumbs order={t} size="w-16 h-16" max={3} />
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold">
+                      售后申请 - {t.reason || '其他原因'}
+                      <span className="ml-2 badge bg-yellow-100 text-yellow-700">{t.priority || '中优先级'}</span>
+                      {t.has_new_message ? <span className="ml-2 badge bg-blue-100 text-blue-700">有新消息</span> : null}
+                    </div>
+                    <div className="text-sm text-gray-600 mt-1">订单号: <span className="font-mono">{t.order_no || '-'}</span> &nbsp; 国家: {t.country || '-'}</div>
+                    <div className="text-sm text-gray-700 mt-1 whitespace-pre-wrap">{t.description}</div>
+                    <div className="text-xs text-gray-400 mt-2">
+                      创建: {t.created_at} &nbsp; 更新: {t.updated_at}
+                    </div>
                   </div>
                 </div>
                 <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-2 sm:text-right shrink-0">
