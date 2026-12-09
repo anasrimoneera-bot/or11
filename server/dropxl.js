@@ -1,5 +1,6 @@
 const axios = require('axios');
 const db = require('./db');
+const { stripBrand } = require('./sanitize');
 
 const DEFAULT_BASE = process.env.DROPXL_API_BASE || 'https://b2b.dropxl.com/api_customer';
 
@@ -43,8 +44,8 @@ function createClient(country) {
       const status = err.response?.status;
       const data = err.response?.data;
       const message = data?.message || data?.error || err.message;
-      // 报错信息不带供应商名称（会展示给分销商/管理员），只保留状态码 + 供应商返回的原因
-      const e = new Error(`${status ? status + ': ' : ''}${message}`);
+      // 报错信息不带供应商名称/品牌（会展示给分销商/管理员），只保留状态码 + 供应商返回的原因
+      const e = new Error(stripBrand(`${status ? status + ': ' : ''}${message}`));
       e.status = status;
       e.data = data;
       throw e;

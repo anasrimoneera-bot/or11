@@ -7,6 +7,13 @@ const fs = require('fs');
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
+// 所有接口返回的报错类字段去掉供应商品牌字样 vidaXL（含库里已存的历史推送错误）
+const { scrubErrors } = require('./sanitize');
+app.use((req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (body) => json(scrubErrors(body));
+  next();
+});
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/orders/batch', require('./routes/batchOrders'));

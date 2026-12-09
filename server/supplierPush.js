@@ -3,6 +3,7 @@
 const db = require('./db');
 const dropxl = require('./dropxl');
 const { buildDropxlPayload } = require('./dropxlPayload');
+const { stripBrand } = require('./sanitize');
 
 const updatePush = db.prepare(`
   UPDATE purchase_orders
@@ -25,8 +26,9 @@ async function pushOrderToSupplier(order) {
     updatePush.run(id ? String(id) : null, 'success', null, order.id);
     return id;
   } catch (e) {
-    updatePush.run(order.dropxl_order_id || null, 'failed', String(e.message || e).slice(0, 500), order.id);
-    const err = new Error('推送供应商失败：' + (e.message || e));
+    const msg = stripBrand(String(e.message || e));
+    updatePush.run(order.dropxl_order_id || null, 'failed', msg.slice(0, 500), order.id);
+    const err = new Error('推送供应商失败：' + msg);
     err.orderingDisabled = /ordering is disabled/i.test(String(e.message || ''));
     throw err;
   }
