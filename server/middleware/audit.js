@@ -47,11 +47,6 @@ const ACTIONS = [
   { re: /^PUT \/products\/country-markup\/[^/]+$/, action: '修改国家加价百分比', target: 'country_markup' },
   { re: /^PUT \/products\/country-vat\/[^/]+$/, action: '修改国家增值税率', target: 'country_vat' },
   { re: /^POST \/products\/master-delete\/[^/]+$/, action: '从销售总表删除商品', target: 'master' },
-  // 售后政策
-  { re: /^POST \/aftersales-policies$/, action: '新增售后政策章节', target: 'aftersales_policy' },
-  { re: /^PUT \/aftersales-policies\/(\d+)$/, action: '编辑售后政策草稿', target: 'aftersales_policy' },
-  { re: /^DELETE \/aftersales-policies\/(\d+)$/, action: '删除售后政策章节', target: 'aftersales_policy' },
-  { re: /^POST \/aftersales-policies\/publish-all$/, action: '发布售后政策', target: 'aftersales_policy' },
 ];
 
 function describe(method, path) {

@@ -2,15 +2,12 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { FX_CURRENCIES, fmtMoney } from '../lib/currency';
-import ForumNotice from '../components/ForumNotice.jsx';
 import ReactECharts from 'echarts-for-react';
 
 export default function Dashboard() {
   const [d, setD] = useState(null);
-  const [forum, setForum] = useState(null);
   useEffect(() => {
     api.get('/dashboard').then(r => setD(r.data));
-    api.get('/forum/unread').then(r => setForum(r.data)).catch(() => {});
   }, []);
   if (!d) return <div>加载中...</div>;
 
@@ -58,14 +55,12 @@ export default function Dashboard() {
         <h1 className="text-2xl font-bold">📊 仪表板</h1>
         <span className="badge bg-cyan-100 text-cyan-700 font-medium">DISTRIBUTOR</span>
       </div>
-      <ForumNotice d={forum} to="/forum" />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Stat title="账户余额" value={`¥${(d.balance || 0).toFixed(2)}`} bg="bg-emerald-500" icon="💼" to="/balance"
           sub={FX_CURRENCIES.map(c => fmtMoney(c, d.balances?.[c])).join(' · ')} />
         <Stat title="我的订单" value={d.orders_total} bg="bg-blue-500" icon="🛒" to="/orders" />
         <Stat title="待处理工单" value={d.pending_tickets} bg="bg-teal-600" icon="📄" to="/after-sales" badge={d.new_message_tickets > 0 ? d.new_message_tickets : 0} />
-        <Stat title="问题论坛" value={forum?.total ?? '-'} bg="bg-purple-500" icon="💬" to="/forum" badge={forum?.count || 0} />
       </div>
 
       <div>

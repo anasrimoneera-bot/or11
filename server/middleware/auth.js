@@ -14,9 +14,7 @@ const GRANTABLE_PERMISSIONS = [
   { key: 'downloads', label: '下载支持', default: true },
   { key: 'products', label: '商品库存价格管理', default: true },
   { key: 'finance', label: '财务管理' },
-  { key: 'aftersales_policy', label: '售后政策维护' },
   { key: 'settings', label: '系统设置' },
-  { key: 'aftersales_template', label: '售后处理模板（编辑）' },
   { key: 'cost_view', label: '查看真实采购价/加价' },
 ];
 const GRANTABLE_KEYS = GRANTABLE_PERMISSIONS.map(p => p.key);

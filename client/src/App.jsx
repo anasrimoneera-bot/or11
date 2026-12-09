@@ -6,7 +6,6 @@ import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Orders from './pages/Orders.jsx';
 import AfterSales from './pages/AfterSales.jsx';
-import AfterSalesPolicy from './pages/AfterSalesPolicy.jsx';
 import PurchaseProducts from './pages/PurchaseProducts.jsx';
 import Downloads from './pages/Downloads.jsx';
 import Balance from './pages/Balance.jsx';
@@ -38,12 +37,9 @@ function lazyWithRetry(importer) {
 const AdminApiTest = lazyWithRetry(() => import('./pages/admin/AdminApiTest.jsx'));
 const AdminStaff = lazyWithRetry(() => import('./pages/admin/AdminStaff.jsx'));
 const AdminProducts = lazyWithRetry(() => import('./pages/admin/AdminProducts.jsx'));
-const AdminAfterSalesPolicy = lazyWithRetry(() => import('./pages/admin/AdminAfterSalesPolicy.jsx'));
 const AdminSettings = lazyWithRetry(() => import('./pages/admin/AdminSettings.jsx'));
 const AdminFinance = lazyWithRetry(() => import('./pages/admin/AdminFinance.jsx'));
 const AdminRecharges = lazyWithRetry(() => import('./pages/admin/AdminRecharges.jsx'));
-const AfterSalesTemplates = lazyWithRetry(() => import('./pages/AfterSalesTemplates.jsx'));
-const Forum = lazyWithRetry(() => import('./pages/Forum.jsx'));
 const Catalog = lazyWithRetry(() => import('./pages/Catalog.jsx'));
 const CatalogDetail = lazyWithRetry(() => import('./pages/CatalogDetail.jsx'));
 
@@ -86,16 +82,13 @@ export default function App() {
             {(user?.is_owner || perms.includes('users')) && <Route path="/admin/users" element={<AdminUsers />} />}
             {(user?.is_owner || perms.includes('orders')) && <Route path="/admin/orders" element={<AdminOrders />} />}
             {(user?.is_owner || perms.includes('aftersales')) && <Route path="/admin/aftersales" element={<AdminAfterSales />} />}
-            <Route path="/admin/forum" element={<Lazy><Forum isAdmin /></Lazy>} />
             <Route path="/admin/catalog" element={<Lazy><Catalog /></Lazy>} />
             <Route path="/admin/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />
-            <Route path="/admin/aftersales-templates" element={<Lazy><AfterSalesTemplates canEdit={!!user?.is_owner || perms.includes('aftersales_template')} /></Lazy>} />
             {(user?.is_owner || perms.includes('purchase')) && <Route path="/admin/purchase" element={<PurchaseProducts />} />}
             {(user?.is_owner || perms.includes('downloads')) && <Route path="/admin/downloads" element={<Downloads />} />}
             {user?.is_owner && <Route path="/admin/staff" element={<Lazy><AdminStaff /></Lazy>} />}
             {user?.is_owner && <Route path="/admin/api-test" element={<Lazy><AdminApiTest /></Lazy>} />}
             {(user?.is_owner || perms.includes('products')) && <Route path="/admin/products" element={<Lazy><AdminProducts /></Lazy>} />}
-            {(user?.is_owner || perms.includes('aftersales_policy')) && <Route path="/admin/aftersales-policy" element={<Lazy><AdminAfterSalesPolicy /></Lazy>} />}
             {(user?.is_owner || perms.includes('settings')) && <Route path="/admin/settings" element={<Lazy><AdminSettings user={user} /></Lazy>} />}
             {(user?.is_owner || perms.includes('finance')) && <Route path="/admin/finance" element={<Lazy><AdminFinance /></Lazy>} />}
             {user?.is_owner && <Route path="/admin/recharges" element={<Lazy><AdminRecharges /></Lazy>} />}
@@ -107,9 +100,6 @@ export default function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/orders" element={<Orders />} />
             <Route path="/after-sales" element={<AfterSales />} />
-            <Route path="/after-sales-policy" element={<AfterSalesPolicy />} />
-            <Route path="/forum" element={<Lazy><Forum /></Lazy>} />
-            <Route path="/after-sales-templates" element={<Lazy><AfterSalesTemplates canEdit={false} /></Lazy>} />
             <Route path="/products" element={<PurchaseProducts />} />
             <Route path="/catalog" element={<Lazy><Catalog /></Lazy>} />
             <Route path="/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />
