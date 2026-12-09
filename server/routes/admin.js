@@ -1157,11 +1157,14 @@ router.get('/aftersales', (req, res) => {
     LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
   `;
   const rows = db.prepare(`
-    SELECT t.*, u.username, u.display_name, po.shop_name, po.created_at AS order_created_at
+    SELECT t.*, u.username, u.display_name, po.shop_name, po.created_at AS order_created_at,
+           po.id AS po_id, po.country AS po_country
     ${baseFrom}
     ${where}
     ORDER BY t.created_at DESC LIMIT ? OFFSET ?
   `).all(...args, Number(limit), Number(offset));
+  // 每个工单对应订单的 SKU 商品主图（sku_images），列表显示缩略图
+  attachOrderSkus(rows, { idKey: 'po_id', countryKey: 'po_country' });
   const total = db.prepare(`SELECT COUNT(*) AS c ${baseFrom} ${where}`).get(...args).c;
   // 提供候选店铺名给前端筛选下拉
   const shops = db.prepare(`

@@ -2,6 +2,7 @@ import { useEffect, useState, lazy, Suspense } from 'react';
 import ProductLinks, { AmazonLinks, amazonUrl } from '../../components/ProductLinks.jsx';
 import api from '../../api';
 import EditableAmount from '../../components/EditableAmount.jsx';
+import SkuThumbs from '../../components/SkuThumbs.jsx';
 import { FX_CURRENCIES, fmtMoney } from '../../lib/currency';
 
 const OwnerCols = lazy(() => import('./OwnerColumns.jsx').then(m => ({
@@ -336,7 +337,8 @@ export default function AdminOrders() {
           return (
             <div key={o.id} className="bg-white rounded-lg shadow p-3 text-sm">
               <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="font-mono text-xs truncate">{o.order_no}</span>
+                <SkuThumbs order={o} size="w-10 h-10" max={2} />
+                <span className="font-mono text-xs truncate flex-1">{o.order_no}</span>
                 <span className="flex items-center gap-1 shrink-0">
                   {isNewConfirmed(o) && <NewBadge />}
                   <span className={`badge ${statusColor[o.status] || 'bg-gray-100'} text-xs`}>{statusLabel[o.status] || o.status}</span>
@@ -423,15 +425,18 @@ export default function AdminOrders() {
               return (
               <tr key={o.id} className={`border-t hover:bg-gray-50 ${selected.has(o.id) ? 'bg-blue-50' : 'bg-white'}`}>
                 <td className="px-3 py-2 sticky left-0 z-10 bg-inherit">
-                  <label className="flex items-start gap-1 cursor-pointer">
-                    <input type="checkbox" className="mt-0.5" checked={selected.has(o.id)} onChange={() => toggleSel(o.id)} />
-                    <span>
-                      <span className="font-mono block">{o.order_no}</span>
-                      <span className="text-[11px] text-gray-400 whitespace-nowrap" title={o.created_at}>
-                        {o.created_at ? new Date(o.created_at).toLocaleString('zh-CN', { hour12: false }) : '-'}
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-start gap-1 cursor-pointer">
+                      <input type="checkbox" className="mt-0.5" checked={selected.has(o.id)} onChange={() => toggleSel(o.id)} />
+                      <span>
+                        <span className="font-mono block">{o.order_no}</span>
+                        <span className="text-[11px] text-gray-400 whitespace-nowrap" title={o.created_at}>
+                          {o.created_at ? new Date(o.created_at).toLocaleString('zh-CN', { hour12: false }) : '-'}
+                        </span>
                       </span>
-                    </span>
-                  </label>
+                    </label>
+                    <SkuThumbs order={o} />
+                  </div>
                 </td>
                 <td className="px-3 py-2">
                   <div>{o.display_name || o.username}</div>
