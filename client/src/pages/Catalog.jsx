@@ -10,6 +10,7 @@ const countries = [
 ];
 export const currencySymbol = { 美国: '$', 英国: '£', 德国: '€', 法国: '€', 意大利: '€', 荷兰: '€', 西班牙: '€', 波兰: 'zł' };
 const PAGE_SIZE = 24;
+const PICK_COUNTRIES = ['美国', '德国', '英国']; // 与 server/routes/shelf.js 一致
 
 export default function Catalog() {
   // 筛选条件放在网址参数里：从商品详情页返回时保持原来的国家 / 分类 / 页码
@@ -247,14 +248,19 @@ export default function Catalog() {
               title="选中当前分类 / 筛选下的全部商品（不只是本页）">
               ☑️ 选中当前范围全部（{data.total}）
             </button>
+            {!PICK_COUNTRIES.includes(country) && (
+              <span className="text-xs text-gray-500">选品码只支持 {PICK_COUNTRIES.join(' / ')}</span>
+            )}
             {(selCount > 0) && (
               <>
                 <span className="text-gray-600" title="生成选品码时自动去重">
                   已选{selected.size > 0 && <> <b>{selected.size}</b> 个</>}{selected.size > 0 && bulk.length > 0 && ' +'}{bulk.length > 0 && <> <b>{bulk.length}</b> 个范围</>}
                 </span>
+                {PICK_COUNTRIES.includes(country) && (
                 <button onClick={makePick} disabled={picking} className="btn btn-primary text-xs py-1 px-2 disabled:opacity-50">
                   🎯 {picking ? '生成中…' : '生成选品码'}
                 </button>
+                )}
                 <button onClick={clearSel} className="text-xs text-gray-500 hover:text-red-600">清空</button>
                 {isOwner && selected.size > 0 && (
                   <button onClick={deleteSelected} disabled={deleting} className="btn btn-danger text-xs py-1 px-2 disabled:opacity-50">

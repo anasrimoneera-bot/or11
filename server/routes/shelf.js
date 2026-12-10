@@ -16,6 +16,7 @@ const router = express.Router();
 const MAX_SKUS = 50000;                // 一个选品码最多多少 SKU
 const PICK_TTL_DAYS = 7;               // 选品码有效期：最后一次使用后 7 天
 const MAX_LISTED = 600000;             // 一次回传的已上架 SKU 上限
+const PICK_COUNTRIES = ['美国', '德国', '英国']; // 只在这几个国家上架，其它国家不能生成选品码
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 去掉 0/O/1/I 免看错
 
 const randCode = (n) => Array.from(crypto.randomBytes(n), b => ALPHABET[b % ALPHABET.length]).join('');
@@ -53,6 +54,7 @@ router.post('/sync-key/reset', authRequired, (req, res) => {
 router.post('/selections', authRequired, (req, res) => {
   const country = resolveCountry(req.body?.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
+  if (!PICK_COUNTRIES.includes(country)) return res.status(400).json({ error: `选品码只支持 ${PICK_COUNTRIES.join(' / ')}` });
   const set = new Set();
   const manual = Array.isArray(req.body?.skus) ? req.body.skus.map(s => String(s).trim()).filter(Boolean) : [];
   if (manual.length > MAX_SKUS) return res.status(400).json({ error: `一次最多 ${MAX_SKUS} 个 SKU` });
