@@ -57,7 +57,12 @@ export default function RechargeAlert() {
       const { data } = await api.post('/admin/push/test');
       alert(data.sent ? '已开启。应该马上会收到一条测试通知' : '已开启，但测试通知没发出去，请稍后重试');
     } catch (e) {
-      alert('开启失败：' + (e.response?.data?.error || e.message));
+      const msg = e.response?.data?.error || e.message || '';
+      if (/push service|AbortError|Registration failed/i.test(msg) || e.name === 'AbortError') {
+        alert('开启失败：手机连不上谷歌推送服务。\n\nChrome 的推送通知要经过谷歌服务器，国内网络连不上，或者手机没有谷歌服务（华为 / 小米 / OPPO / vivo 等国行手机）都会这样，网站这边修不了。\n\n电脑上的 Chrome 一般可以；手机请改用其它提醒方式。');
+      } else {
+        alert('开启失败：' + msg);
+      }
     } finally {
       setBusy(false);
     }
