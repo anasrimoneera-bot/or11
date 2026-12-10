@@ -55,6 +55,7 @@ export default function Catalog() {
   const [panel, setPanel] = useState(false);
   const [picking, setPicking] = useState(false);
   const [pickResult, setPickResult] = useState(null);
+  const [recycleOpen, setRecycleOpen] = useState(false);
 
   const loadCats = () => api.get('/catalog/categories', { params: { country } }).then(r => setCats(r.data)).catch(() => setCats({ total: 0, categories: [] }));
   useEffect(() => { loadCats(); /* eslint-disable-next-line */ }, [country]);
@@ -82,11 +83,11 @@ export default function Catalog() {
   const deleteSelected = async () => {
     const skus = [...selected];
     if (!skus.length) return;
-    if (!confirm(`确认从「${country}」销售总表删除选中的 ${skus.length} 个商品？\n\nSKU：${skus.slice(0, 10).join('、')}${skus.length > 10 ? ' …' : ''}\n\n删除后产品展示、库存价格更新下载中都不再出现这些商品，总表文件里对应的行也会删除，无法恢复。`)) return;
+    if (!confirm(`确认从「${country}」销售总表删除选中的 ${skus.length} 个商品？\n\nSKU：${skus.slice(0, 10).join('、')}${skus.length > 10 ? ' …' : ''}\n\n删除后产品展示、库存价格更新下载中都不再出现这些商品，总表文件里对应的行也会删除。\n\n删除的商品在「回收站」保留 30 天，可一键恢复。`)) return;
     setDeleting(true);
     try {
       const { data: r } = await api.post(`/admin/products/master-delete/${encodeURIComponent(country)}`, { skus });
-      alert(`已删除 ${r.deleted} 个商品，总表文件正在后台同步更新`);
+      alert(`已删除 ${r.deleted} 个商品，总表文件正在后台同步更新。误删可在「♻️ 回收站」恢复`);
       setSelected(new Set());
       setReload(n => n + 1);
       loadCats();
@@ -99,12 +100,22 @@ export default function Catalog() {
 
   // 当前筛选（分类 / 有库存 / 关键词 / 店铺未上架）下的全部商品
   const curFilter = { category, in_stock: inStock, q: query, store, unlisted, total: data.total };
-  const bulkLabel = (f) => [f.category === null ? '全部产品' : (f.category || '其他'), f.q && `搜索「${f.q}」`, f.in_stock && '有库存', f.unlisted && `${f.store}未上架`].filter(Boolean).join(' · ');
-  const sameFilter = (a, b) => a.category === b.category && a.in_stock === b.in_stock && a.q === b.q && a.store === b.store && a.unlisted === b.unlisted;
+  const bulkLabel = (f) => [f.category === null ? '全部产品' : (f.category || '其他'), f.q && `搜索「${f.q}」`, f.in_stock && '有库存', f.unlisted && `${f.store}未上架`, f.random && `随机 ${f.random} 个`].filter(Boolean).join(' · ');
+  const sameFilter = (a, b) => a.category === b.category && a.in_stock === b.in_stock && a.q === b.q && a.store === b.store && a.unlisted === b.unlisted && (a.random || 0) === (b.random || 0);
   const addBulk = () => {
     if (bulk.some(f => sameFilter(f, curFilter))) return;
     if (data.total > 50000) return alert('当前范围超过 50000 个商品，请先选更细的分类');
     setBulk(b => [...b, curFilter]);
+  };
+  // 从当前范围随机抽 N 个（生成选品码时由服务端抽）
+  const addRandom = () => {
+    const v = prompt(`从当前范围（${bulkLabel(curFilter)}，共 ${data.total} 个）随机选几个？`, String(Math.min(100, data.total)));
+    if (v === null) return;
+    const n = Math.floor(Number(v));
+    if (!(n > 0)) return alert('请输入大于 0 的整数');
+    if (n > 50000) return alert('一次最多随机选 50000 个');
+    const f = { ...curFilter, random: Math.min(n, data.total), total: Math.min(n, data.total) };
+    setBulk(b => [...b.filter(x => !sameFilter(x, f)), f]);
   };
   const selCount = selected.size + bulk.length;
   const makePick = async () => {
@@ -178,6 +189,7 @@ export default function Catalog() {
       </div>
       {panel && <ShelfPanel onClose={() => setPanel(false)} />}
       {pickResult && <PickResult r={pickResult} onClose={() => setPickResult(null)} />}
+      {recycleOpen && <RecycleBin country={country} onClose={() => setRecycleOpen(false)} onRestored={() => { setReload(n => n + 1); loadCats(); }} />}
 
       <div className="bg-white rounded-xl shadow border p-3 flex flex-col sm:flex-row gap-2">
         <input className="field flex-1" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()}
@@ -248,6 +260,16 @@ export default function Catalog() {
               title="选中当前分类 / 筛选下的全部商品（不只是本页）">
               ☑️ 选中当前范围全部（{data.total}）
             </button>
+            <button onClick={addRandom} disabled={!data.total} className="btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50"
+              title="从当前分类 / 筛选下随机选指定数量的商品（生成选品码时抽取）">
+              🎲 随机选 N 个
+            </button>
+            {isOwner && (
+              <button onClick={() => setRecycleOpen(true)} className="btn btn-ghost border text-xs py-1 px-2 ml-auto"
+                title="从总表删除的商品保留 30 天，可在这里恢复">
+                ♻️ 回收站
+              </button>
+            )}
             {!PICK_COUNTRIES.includes(country) && (
               <span className="text-xs text-gray-500">选品码只支持 {PICK_COUNTRIES.join(' / ')}</span>
             )}
@@ -405,6 +427,90 @@ function PickResult({ r, onClose }) {
           <button className="btn btn-primary" onClick={() => copy(r.pick_code)}>复制</button>
           <button className="btn btn-ghost border" onClick={onClose}>关闭</button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// 销售总表回收站（仅 BOSS）：从总表删除的商品保留 30 天，按删除批次列出，可勾选或整批恢复
+function RecycleBin({ country, onClose, onRestored }) {
+  const [data, setData] = useState(null);
+  const [sel, setSel] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const load = () => api.get(`/admin/products/master-recycle/${encodeURIComponent(country)}`)
+    .then(r => setData(r.data)).catch(e => setData({ rows: [], error: e.response?.data?.error || '加载失败' }));
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [country]);
+  const batches = useMemo(() => {
+    const m = new Map();
+    for (const r of data?.rows || []) {
+      if (!m.has(r.batch_id)) m.set(r.batch_id, { id: r.batch_id, at: r.deleted_at, by: r.deleted_by, rows: [] });
+      m.get(r.batch_id).rows.push(r);
+    }
+    return [...m.values()];
+  }, [data]);
+  const toggle = (ids, on) => setSel(prev => {
+    const next = new Set(prev);
+    ids.forEach(id => (on ? next.add(id) : next.delete(id)));
+    return next;
+  });
+  const restore = async (ids) => {
+    if (!ids.length) return;
+    if (!confirm(`确认把 ${ids.length} 个商品恢复到「${country}」销售总表？`)) return;
+    setBusy(true);
+    try {
+      const { data: r } = await api.post(`/admin/products/master-recycle/${encodeURIComponent(country)}/restore`, { ids });
+      alert(`已恢复 ${r.restored} 个商品${r.skipped ? `，${r.skipped} 个总表里已有（跳过）` : ''}。总表文件和分类计数正在后台更新`);
+      setSel(new Set());
+      load();
+      onRestored();
+    } catch (e) {
+      alert(e.response?.data?.error || '恢复失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-2xl max-h-[85vh] flex flex-col gap-3" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2">
+          <div className="font-bold">♻️ {country} 销售总表回收站</div>
+          <span className="text-xs text-gray-500">删除后保留 {data?.days || 30} 天</span>
+          <button className="ml-auto text-gray-400 hover:text-gray-700" onClick={onClose}>✕</button>
+        </div>
+        {!data && <div className="text-gray-400 text-sm">加载中…</div>}
+        {data?.error && <div className="text-red-600 text-sm">{data.error}</div>}
+        {data && !data.error && !batches.length && <div className="text-gray-400 text-sm">回收站是空的</div>}
+        <div className="overflow-y-auto space-y-3">
+          {batches.map(b => {
+            const ids = b.rows.map(r => r.id);
+            const allOn = ids.every(id => sel.has(id));
+            return (
+              <div key={b.id} className="border rounded-lg">
+                <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 text-sm">
+                  <input type="checkbox" checked={allOn} onChange={e => toggle(ids, e.target.checked)} />
+                  <span>{new Date(b.at).toLocaleString('zh-CN')} · {b.by || '-'} 删除 <b>{b.rows.length}</b> 个</span>
+                  <button className="ml-auto btn btn-primary text-xs py-1 px-2 disabled:opacity-50" disabled={busy} onClick={() => restore(ids)}>恢复整批</button>
+                </div>
+                <div className="divide-y">
+                  {b.rows.map(r => (
+                    <label key={r.id} className="flex items-center gap-2 px-3 py-1 text-sm cursor-pointer">
+                      <input type="checkbox" checked={sel.has(r.id)} onChange={e => toggle([r.id], e.target.checked)} />
+                      <span className="font-mono w-24 shrink-0">{r.sku}</span>
+                      <span className="truncate text-gray-600">{r.title || ''}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {sel.size > 0 && (
+          <div className="flex justify-end">
+            <button className="btn btn-primary disabled:opacity-50" disabled={busy} onClick={() => restore([...sel])}>
+              {busy ? '恢复中…' : `恢复勾选的（${sel.size}）`}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

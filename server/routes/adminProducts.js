@@ -647,9 +647,17 @@ router.post('/master-delete/:country', ownerRequired, (req, res) => {
     WHERE m.country = ? AND m.sku = ?
   `);
   const dec = db.prepare('UPDATE product_category_stats SET total = total - 1, in_stock = in_stock - ? WHERE country = ? AND category = ?');
+  // 删除前整行放进回收站（30 天内可恢复）；总表文件里的那一行由删行子进程补进来
+  const batchId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const deletedAt = new Date().toISOString();
+  const full = db.prepare('SELECT * FROM country_master_skus WHERE country = ? AND sku = ?');
+  const keep = db.prepare('INSERT INTO master_recycle (country, sku, batch_id, db_row, deleted_by, deleted_at) VALUES (?, ?, ?, ?, ?, ?)');
   let deleted = 0;
   db.transaction(() => {
+    purgeRecycle();
     for (const s of skus) {
+      const row = full.get(country, s);
+      if (row) keep.run(country, s, batchId, JSON.stringify(row), req.user.username, deletedAt);
       const r = info.get(country, s);
       if (r) {
         const parts = String(r.category_path || '').split(' > ').map(x => x.trim()).filter(Boolean);
@@ -664,10 +672,85 @@ router.post('/master-delete/:country', ownerRequired, (req, res) => {
   if (filePath && fs.existsSync(filePath)) {
     const job = { status: 'writing', rows: 0, error: null, original_filename: meta.original_filename, started_at: new Date().toISOString() };
     masterImportJobs.set(country, job);
-    runMasterImportWorker(job, { type: 'prune', country, filePath, skus }, 'masterPrune.js');
+    runMasterImportWorker(job, { type: 'prune', country, filePath, skus, batchId }, 'masterPrune.js');
   }
-  setAudit(res, { target_name: country, summary: `从 ${country} 销售总表删除 ${deleted} 个商品：${skus.slice(0, 20).join(', ')}${skus.length > 20 ? ' …' : ''}` });
+  setAudit(res, { target_name: country, summary: `从 ${country} 销售总表删除 ${deleted} 个商品（可在回收站恢复）：${skus.join(', ')}` });
   res.json({ ok: true, deleted });
+});
+
+// ---------------- 销售总表回收站（仅 BOSS） ----------------
+const RECYCLE_DAYS = 30;
+function purgeRecycle() {
+  const cutoff = new Date(Date.now() - RECYCLE_DAYS * 86400000).toISOString();
+  db.prepare('DELETE FROM master_recycle WHERE deleted_at < ? OR restored_at IS NOT NULL').run(cutoff);
+}
+
+// 回收站列表：30 天内删除、还没恢复的
+router.get('/master-recycle/:country', ownerRequired, (req, res) => {
+  const country = resolveCountry(req.params.country);
+  if (!country) return res.status(400).json({ error: '不支持的国家' });
+  purgeRecycle();
+  const rows = db.prepare(`SELECT id, sku, batch_id, db_row, xlsx_row IS NOT NULL AS has_file_row, deleted_by, deleted_at
+                           FROM master_recycle WHERE country = ? ORDER BY deleted_at DESC, id LIMIT 5000`).all(country);
+  res.json({
+    days: RECYCLE_DAYS,
+    rows: rows.map(({ db_row, ...r }) => {
+      let title = null;
+      try { title = JSON.parse(db_row)?.title || null; } catch {}
+      return { ...r, title, has_file_row: !!r.has_file_row };
+    }),
+  });
+});
+
+// 恢复：先把数据库行放回（产品展示立即出现），再在子进程里把行补回总表文件、刷新分类计数。
+// 总表在删除后重新上传过、里面已经有这个 SKU 的，不覆盖新数据，只从回收站移除。
+router.post('/master-recycle/:country/restore', ownerRequired, (req, res) => {
+  const country = resolveCountry(req.params.country);
+  if (!country) return res.status(400).json({ error: '不支持的国家' });
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger))];
+  if (!ids.length) return res.status(400).json({ error: '请选择要恢复的商品' });
+  if (ids.length > 5000) return res.status(400).json({ error: '一次最多恢复 5000 个' });
+  if (['parsing', 'writing'].includes(masterImportJobs.get(country)?.status)) {
+    return res.status(409).json({ error: `${country} 总表正在处理中，请稍后再试` });
+  }
+  const items = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    items.push(...db.prepare(`SELECT * FROM master_recycle WHERE country = ? AND restored_at IS NULL AND id IN (${chunk.map(() => '?').join(',')})`)
+      .all(country, ...chunk));
+  }
+  if (!items.length) return res.status(400).json({ error: '这些商品已恢复或已超过保留期' });
+  const cols = new Set(db.prepare('PRAGMA table_info(country_master_skus)').all().map(c => c.name));
+  const exists = db.prepare('SELECT 1 FROM country_master_skus WHERE country = ? AND sku = ?');
+  const mark = db.prepare('UPDATE master_recycle SET restored_at = ?, restored_by = ? WHERE id = ?');
+  const at = new Date().toISOString();
+  let restored = 0, skipped = 0;
+  const fileRows = [];
+  db.transaction(() => {
+    for (const it of items) {
+      if (exists.get(country, it.sku)) { skipped++; mark.run(at, req.user.username, it.id); continue; }
+      let row = {};
+      try { row = JSON.parse(it.db_row) || {}; } catch {}
+      row.country = country; row.sku = it.sku;
+      const keys = Object.keys(row).filter(k => cols.has(k));
+      db.prepare(`INSERT OR IGNORE INTO country_master_skus (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`)
+        .run(...keys.map(k => row[k]));
+      mark.run(at, req.user.username, it.id);
+      restored++;
+      if (it.xlsx_row) fileRows.push({ sku: it.sku, header: it.xlsx_header, row: it.xlsx_row });
+    }
+  })();
+
+  // 总表文件补行 + 分类计数在子进程里做，不阻塞主进程
+  const meta = db.prepare('SELECT stored_filename, original_filename FROM country_master_uploads WHERE country = ?').get(country);
+  const filePath = meta?.stored_filename ? path.join(MASTER_DIR, meta.stored_filename) : null;
+  if (restored) {
+    const job = { status: 'writing', rows: 0, error: null, original_filename: meta?.original_filename, started_at: new Date().toISOString() };
+    masterImportJobs.set(country, job);
+    runMasterImportWorker(job, { type: 'restore', country, filePath: filePath && fs.existsSync(filePath) ? filePath : null, items: fileRows }, 'masterRestore.js');
+  }
+  setAudit(res, { target_name: country, summary: `从回收站恢复 ${country} 销售总表 ${restored} 个商品${skipped ? `（${skipped} 个总表里已有，跳过）` : ''}：${items.map(i => i.sku).join(', ')}` });
+  res.json({ ok: true, restored, skipped });
 });
 
 // 启动时自动补导：已上传但还没按新格式（标题/属性/描述/分类/图片1-9）导入过的总表，

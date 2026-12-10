@@ -13,7 +13,7 @@ const { normalizeHeader, cellText, matchSku } = require('./masterImport');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'erp.db');
 
-async function run({ country, filePath, skus }) {
+async function run({ country, filePath, skus, batchId }) {
   const send = (m) => { if (process.send) process.send(m); };
   const drop = new Set(skus.map(s => String(s).trim()));
   const tmpPath = `${filePath}.prune-${Date.now()}.xlsx`;
@@ -23,7 +23,8 @@ async function run({ country, filePath, skus }) {
       sharedStrings: 'cache', styles: 'ignore', hyperlinks: 'ignore', worksheets: 'emit',
     });
     const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: tmpPath, useStyles: false, useSharedStrings: false });
-    let skuCol = -1, kept = 0, removed = 0, scanned = 0;
+    let skuCol = -1, kept = 0, removed = 0, scanned = 0, header = null;
+    const removedRows = []; // 删掉的行原样留给回收站，恢复时补回总表文件
     for await (const ws of reader) {
       const out = writer.addWorksheet(ws.name || 'Sheet1');
       for await (const row of ws) {
@@ -31,12 +32,13 @@ async function run({ country, filePath, skus }) {
         if (skuCol < 0) {
           scanned++;
           row.eachCell({ includeEmpty: false }, (cell, c) => { if (skuCol < 0 && matchSku(normalizeHeader(cell.value))) skuCol = c; });
+          if (skuCol >= 0) header = row.values;
           out.addRow(row.values).commit();
           if (skuCol < 0 && scanned >= 25) throw new Error('未找到 SKU 列，总表文件未修改');
           continue;
         }
         const sku = cellText(row.getCell(skuCol).value).trim();
-        if (sku && drop.has(sku)) { removed++; continue; }
+        if (sku && drop.has(sku)) { removed++; removedRows.push([sku, row.values]); continue; }
         out.addRow(row.values).commit();
         if (sku) kept++;
         if (kept % 20000 === 0) send({ type: 'progress', rows: kept });
@@ -50,6 +52,11 @@ async function run({ country, filePath, skus }) {
     db = new Database(DB_PATH);
     db.pragma('busy_timeout = 30000');
     db.prepare('UPDATE country_master_uploads SET rows_count = ? WHERE country = ?').run(kept, country);
+    if (batchId && removedRows.length) {
+      const up = db.prepare('UPDATE master_recycle SET xlsx_header = ?, xlsx_row = ? WHERE batch_id = ? AND sku = ?');
+      const h = JSON.stringify(header || []);
+      db.transaction(() => { for (const [sku, v] of removedRows) up.run(h, JSON.stringify(v), batchId, sku); })();
+    }
     refreshCategoryStats(db, country);
     db.close();
     send({ type: 'done', rows: kept, removed });

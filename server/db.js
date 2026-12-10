@@ -361,6 +361,24 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   db.exec("CREATE INDEX IF NOT EXISTS idx_master_cat_sort ON country_master_skus(country, category, CAST(sku AS INTEGER), sku)");
 })();
 
+// 销售总表回收站：产品展示「从总表删除」的商品先放这里，30 天内可一键恢复
+// db_row = 删除前 country_master_skus 那一行；xlsx_header / xlsx_row = 总表文件里的表头和那一行（删行子进程填）
+db.exec(`CREATE TABLE IF NOT EXISTS master_recycle (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  country TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  db_row TEXT,
+  xlsx_header TEXT,
+  xlsx_row TEXT,
+  deleted_by TEXT,
+  deleted_at TEXT NOT NULL,
+  restored_at TEXT,
+  restored_by TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle ON master_recycle(country, deleted_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle_batch ON master_recycle(batch_id, sku)');
+
 // 首次启动：把 .env 的 DROPXL_API_EMAIL / DROPXL_API_TOKEN 作为美国账户种子数据
 // （DropXL 每个国家独立账户独立 token，初版只配置了美国）
 (function seedUsDropxlAccount() {

@@ -76,8 +76,13 @@ router.post('/selections', authRequired, (req, res) => {
       category: f.category === undefined || f.category === null ? null : String(f.category),
       inStock: !!f.in_stock, userId: req.user.id, store, unlisted: !!store && !!f.unlisted,
     });
-    // LIMIT 防止整国几十万行一次读进来
-    for (const r of db.prepare(`SELECT ${sc.key} AS code ${sc.from} LIMIT ?`).all(...sc.fromArgs, MAX_SKUS + 1)) {
+    // random = 从这个范围里随机抽 N 个（每次生成选品码重新抽）；否则整个范围。LIMIT 防止整国几十万行一次读进来
+    const random = Math.floor(Number(f.random) || 0);
+    if (random < 0 || random > MAX_SKUS) return res.status(400).json({ error: `随机数量要在 1 ~ ${MAX_SKUS} 之间` });
+    const sql = random
+      ? `SELECT ${sc.key} AS code ${sc.from} ORDER BY RANDOM() LIMIT ?`
+      : `SELECT ${sc.key} AS code ${sc.from} LIMIT ?`;
+    for (const r of db.prepare(sql).all(...sc.fromArgs, random || MAX_SKUS + 1)) {
       set.add(String(r.code));
       if (set.size > MAX_SKUS) return res.status(400).json({ error: `选中的 SKU 超过 ${MAX_SKUS} 个，请分几次生成选品码` });
     }
