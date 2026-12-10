@@ -519,9 +519,10 @@ function RecycleBin({ country, onClose, onRestored }) {
 // 我的选品码 + 店铺同步码
 function ShelfPanel({ onClose }) {
   const [key, setKey] = useState('');
+  const [proxyFor, setProxyFor] = useState(null);
   const [rows, setRows] = useState([]);
   const load = () => api.get('/shelf/selections').then(r => setRows(r.data.rows || [])).catch(() => setRows([]));
-  useEffect(() => { api.get('/shelf/sync-key').then(r => setKey(r.data.key)).catch(() => {}); load(); }, []);
+  useEffect(() => { api.get('/shelf/sync-key').then(r => { setKey(r.data.key); setProxyFor(r.data.proxy_for || null); }).catch(() => {}); load(); }, []);
   const reset = async () => {
     if (!confirm('重置后旧同步码立即失效，需要在 AI 工具里改成新码。确认重置？')) return;
     const { data } = await api.post('/shelf/sync-key/reset');
@@ -540,6 +541,13 @@ function ShelfPanel({ onClose }) {
         <div className="font-medium">🎯 选品上架</div>
         <button onClick={onClose} className="text-gray-400 hover:text-gray-700">✕</button>
       </div>
+      {proxyFor && (
+        <div className="bg-blue-50 text-blue-800 rounded px-3 py-2">
+          你在代「{proxyFor}」选品：产品展示用的是 {proxyFor} 的店铺上架数据，生成的选品码记在 {proxyFor} 名下，
+          {proxyFor} 的 AI 工具填选品码即可上架。
+        </div>
+      )}
+      {!proxyFor && (
       <div className="space-y-1">
         <div className="font-medium">店铺同步码</div>
         <div className="text-gray-500 text-xs">
@@ -552,13 +560,14 @@ function ShelfPanel({ onClose }) {
           <button className="text-xs text-gray-500 hover:text-red-600" onClick={reset}>重置</button>
         </div>
       </div>
+      )}
       <div className="space-y-1">
-        <div className="font-medium">我的选品码</div>
+        <div className="font-medium">{proxyFor ? `${proxyFor} 的选品码` : '我的选品码'}</div>
         {!rows.length && <div className="text-gray-400">还没有。勾选商品后点「生成选品码」。</div>}
         {rows.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead><tr className="text-left text-gray-500"><th className="py-1">选品码</th><th>名称</th><th>国家</th><th>SKU</th><th>状态</th><th>进度</th><th>更新</th><th></th></tr></thead>
+              <thead><tr className="text-left text-gray-500"><th className="py-1">选品码</th><th>名称</th><th>国家</th><th>SKU</th><th>状态</th><th>进度</th><th>生成人</th><th>更新</th><th></th></tr></thead>
               <tbody>
                 {rows.map(r => (
                   <tr key={r.id} className="border-t">
@@ -570,6 +579,7 @@ function ShelfPanel({ onClose }) {
                     <td>{r.sku_count}</td>
                     <td>{r.expired ? <span className="text-gray-400">已过期</span> : (STATUS[r.status] || r.status)}{r.last_shop ? `（${r.last_shop}）` : ''}</td>
                     <td className="text-gray-500">{st(r.stats)}</td>
+                    <td className="text-gray-500">{r.created_by_name || '—'}</td>
                     <td className="text-gray-500">{fmtTime(r.updated_at)}</td>
                     <td><button className="text-gray-400 hover:text-red-600" onClick={() => del(r.id)}>删除</button></td>
                   </tr>

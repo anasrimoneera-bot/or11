@@ -16,6 +16,7 @@ const GRANTABLE_PERMISSIONS = [
   { key: 'finance', label: '财务管理' },
   { key: 'settings', label: '系统设置' },
   { key: 'cost_view', label: '查看真实采购价/加价' },
+  { key: 'shelf_proxy', label: '代我选品（用 BOSS 的店铺上架数据，选品码记在 BOSS 名下）' },
 ];
 const GRANTABLE_KEYS = GRANTABLE_PERMISSIONS.map(p => p.key);
 const DEFAULT_GRANTED_KEYS = GRANTABLE_PERMISSIONS.filter(p => p.default).map(p => p.key);

@@ -9,6 +9,7 @@ const { buildScope, Q_HAS_MASTER } = require('../catalogScope');
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
 // 价格只返回加价后的采购价（原价 × (1+增值税%) × (1+加价%)），绝不返回 B2B 原价、加价%、增值税率。
+const { shelfOwner } = require('../shelfOwner');
 const router = express.Router();
 router.use(authRequired);
 
@@ -95,7 +96,8 @@ router.get('/', (req, res) => {
   // 店铺上架状态：store = AI 工具回传的店铺名（只看自己账号的）；unlisted=1 只看该店铺没上架的
   const store = String(req.query.store || '').trim();
   const unlisted = !!store && req.query.unlisted === '1';
-  const sc = buildScope(country, { q, category, inStock, userId: req.user.id, store, unlisted });
+  const owner = shelfOwner(req.user).id;
+  const sc = buildScope(country, { q, category, inStock, userId: owner, store, unlisted });
   const { hasMaster, key } = sc;
 
   const rows = db.prepare(`
@@ -125,7 +127,7 @@ router.get('/', (req, res) => {
   if (store && rows.length) {
     const ph = rows.map(() => '?').join(',');
     listed = new Set(db.prepare(`SELECT code FROM store_listed_skus WHERE user_id = ? AND shop = ? AND country = ? AND code IN (${ph})`)
-      .all(req.user.id, store, country, ...rows.map(r => r.code)).map(r => r.code));
+      .all(owner, store, country, ...rows.map(r => r.code)).map(r => r.code));
   }
 
   const factor = priceFactor(country);
@@ -145,7 +147,9 @@ router.get('/', (req, res) => {
 router.get('/stores', (req, res) => {
   const country = resolveCountry(req.query.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
+  const { id: owner, proxyFor } = shelfOwner(req.user);
   res.json({
+    proxy_for: proxyFor,
     stores: db.prepare(`
       WITH names AS (
         SELECT shop FROM shelf_stores WHERE user_id = ?
@@ -155,7 +159,7 @@ router.get('/stores', (req, res) => {
       FROM names n
       LEFT JOIN store_listed_meta m ON m.user_id = ? AND m.country = ? AND m.shop = n.shop
       ORDER BY n.shop`)
-      .all(req.user.id, req.user.id, country, req.user.id, country),
+      .all(owner, owner, country, owner, country),
   });
 });
 

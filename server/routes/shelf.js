@@ -6,6 +6,7 @@ const db = require('../db');
 const { authRequired } = require('../middleware/auth');
 const { buildScope } = require('../catalogScope');
 const { resolveCountry } = require('./catalog');
+const { shelfOwner } = require('../shelfOwner');
 
 // ERP 选品 → AI 工具「一键上架更新（ERP选品）」。
 //  · 用户在产品展示勾选 SKU / 整个分类 → 生成选品码（只存 SKU 编号，不含价格/成本）
@@ -33,8 +34,10 @@ const livePick = (code) => {
 
 // ---------------- 登录用户 ----------------
 
-// 店铺同步码：没有就生成一个
+// 店铺同步码：没有就生成一个（代 BOSS 选品的管理员用 BOSS 的店铺数据，不需要自己的同步码）
 router.get('/sync-key', authRequired, (req, res) => {
+  const { proxyFor } = shelfOwner(req.user);
+  if (proxyFor) return res.json({ key: null, proxy_for: proxyFor });
   let key = db.prepare('SELECT shelf_sync_key FROM users WHERE id = ?').get(req.user.id)?.shelf_sync_key;
   if (!key) {
     key = `SK-${randCode(20)}`;
@@ -55,6 +58,7 @@ router.post('/selections', authRequired, (req, res) => {
   const country = resolveCountry(req.body?.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
   if (!PICK_COUNTRIES.includes(country)) return res.status(400).json({ error: `选品码只支持 ${PICK_COUNTRIES.join(' / ')}` });
+  const owner = shelfOwner(req.user).id;
   const set = new Set();
   const manual = Array.isArray(req.body?.skus) ? req.body.skus.map(s => String(s).trim()).filter(Boolean) : [];
   if (manual.length > MAX_SKUS) return res.status(400).json({ error: `一次最多 ${MAX_SKUS} 个 SKU` });
@@ -74,7 +78,7 @@ router.post('/selections', authRequired, (req, res) => {
     const sc = buildScope(country, {
       q: String(f.q || '').trim(),
       category: f.category === undefined || f.category === null ? null : String(f.category),
-      inStock: !!f.in_stock, userId: req.user.id, store, unlisted: !!store && !!f.unlisted,
+      inStock: !!f.in_stock, userId: owner, store, unlisted: !!store && !!f.unlisted,
     });
     // random = 从这个范围里随机抽 N 个（每次生成选品码重新抽）；否则整个范围。LIMIT 防止整国几十万行一次读进来
     const random = Math.floor(Number(f.random) || 0);
@@ -93,16 +97,18 @@ router.post('/selections', authRequired, (req, res) => {
   do { code = randCode(10); } while (Q_PICK.get(code));
   const name = String(req.body?.name || '').trim().slice(0, 60) || null;
   const skus = [...set];
-  db.prepare(`INSERT INTO shelf_selections (user_id, country, pick_code, name, skus, sku_count, status, created_at, updated_at, expires_at)
-              VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
-    .run(req.user.id, country, code, name, JSON.stringify(skus), skus.length, now(), now(), expiry());
+  db.prepare(`INSERT INTO shelf_selections (user_id, created_by, country, pick_code, name, skus, sku_count, status, created_at, updated_at, expires_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
+    .run(owner, req.user.id, country, code, name, JSON.stringify(skus), skus.length, now(), now(), expiry());
   res.json({ pick_code: fmtCode(code), sku_count: skus.length, country, expires_at: expiry() });
 });
 
 // 我的选品码（最近 50 个）
 router.get('/selections', authRequired, (req, res) => {
-  const rows = db.prepare(`SELECT id, country, pick_code, name, sku_count, status, stats, last_shop, created_at, updated_at, expires_at
-                           FROM shelf_selections WHERE user_id = ? ORDER BY id DESC LIMIT 50`).all(req.user.id);
+  const rows = db.prepare(`SELECT s.id, s.country, s.pick_code, s.name, s.sku_count, s.status, s.stats, s.last_shop, s.created_at, s.updated_at, s.expires_at,
+                                  COALESCE(u.display_name, u.username) AS created_by_name
+                           FROM shelf_selections s LEFT JOIN users u ON u.id = s.created_by
+                           WHERE s.user_id = ? ORDER BY s.id DESC LIMIT 50`).all(shelfOwner(req.user).id);
   res.json({
     rows: rows.map(r => {
       let stats = null;
@@ -113,7 +119,7 @@ router.get('/selections', authRequired, (req, res) => {
 });
 
 router.delete('/selections/:id', authRequired, (req, res) => {
-  const r = db.prepare('DELETE FROM shelf_selections WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+  const r = db.prepare('DELETE FROM shelf_selections WHERE id = ? AND user_id = ?').run(Number(req.params.id), shelfOwner(req.user).id);
   res.json({ ok: r.changes > 0 });
 });
 

@@ -13,6 +13,7 @@ const FEATURES = [
   { key: 'finance', label: '财务管理' },
   { key: 'settings', label: '系统设置' },
   { key: 'cost_view', label: '查看真实采购价/加价' },
+  { key: 'shelf_proxy', label: '代我选品（用 BOSS 的店铺上架数据，选品码记在 BOSS 名下）' },
 ];
 const DEFAULT_KEYS = FEATURES.filter(f => f.default).map(f => f.key);
 const FEATURE_LABEL = Object.fromEntries(FEATURES.map(f => [f.key, f.label]));

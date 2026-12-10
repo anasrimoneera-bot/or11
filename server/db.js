@@ -621,4 +621,10 @@ function ensureDefaultCountryMarkup() {
 
 ensureDefaultCountryMarkup();
 
+// 选品码由谁生成（代 BOSS 选品的管理员生成的记在 BOSS 名下，created_by 记实际操作人）
+(function () {
+  const cols = new Set(db.prepare('PRAGMA table_info(shelf_selections)').all().map(c => c.name));
+  if (!cols.has('created_by')) db.exec('ALTER TABLE shelf_selections ADD COLUMN created_by INTEGER');
+})();
+
 module.exports = db;
