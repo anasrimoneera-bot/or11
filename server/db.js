@@ -361,6 +361,14 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   db.exec("CREATE INDEX IF NOT EXISTS idx_master_cat_sort ON country_master_skus(country, category, CAST(sku AS INTEGER), sku)");
 })();
 
+// 分类自动译名：分类表里查不到的分类，按同一 SKU 在其它国家的分类译名对齐（分类计数子进程写入）
+db.exec(`CREATE TABLE IF NOT EXISTS category_zh_auto (
+  country TEXT NOT NULL,
+  category TEXT NOT NULL,
+  zh TEXT NOT NULL,
+  PRIMARY KEY (country, category)
+)`);
+
 // 销售总表回收站：产品展示「从总表删除」的商品先放这里，30 天内可一键恢复
 // db_row = 删除前 country_master_skus 那一行；xlsx_header / xlsx_row = 总表文件里的表头和那一行（删行子进程填）
 db.exec(`CREATE TABLE IF NOT EXISTS master_recycle (

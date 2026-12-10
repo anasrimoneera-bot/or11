@@ -68,7 +68,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     require('./routes/adminProducts').reimportStoredMasters()
       .catch(e => console.error('[master-reimport] failed:', e))
       .finally(() => {
-        const CATEGORY_STATS_VERSION = 3; // 3：修复分类乱码（?）后重算
+        const CATEGORY_STATS_VERSION = 4; // 3：修复分类乱码（?）后重算；4：跨国家自动对齐分类译名 + 修双字节乱码
         const cur = require('./db').prepare("SELECT value FROM settings WHERE key = 'category_stats_version'").get();
         if (Number(cur?.value) === CATEGORY_STATS_VERSION) return;
         require('child_process').fork(path.join(__dirname, 'workers', 'categoryStatsRefresh.js'))

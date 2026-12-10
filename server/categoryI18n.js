@@ -92,7 +92,8 @@ const dictOf = (country) => dict(LANG_OF_COUNTRY[country] || 'en');
 function repairPath(country, path, extra) {
   if (!path || !BAD.test(path)) return path;
   const d = dictOf(country);
-  const segs = path.split(SEP);
+  // 2 字节的 UTF-8 字符（é ü ä 等）被按单字节解码时会变成两个「�」：先合成一个再修
+  const segs = path.replace(/\uFFFD\uFFFD/g, '\uFFFD').split(SEP);
   for (let i = 0; i < segs.length; i++) {
     if (!BAD.test(segs[i])) continue;
     const k = qKey(segs[i]);
@@ -127,7 +128,107 @@ function zhLeaf(country, path, overrides) {
   if (hit) return hit;
   const segs = path.split(SEP);
   const alias = ROOT_ALIAS[LANG_OF_COUNTRY[country] || 'en']?.[segs[0]];
-  return alias ? dictZh(country, [alias, ...segs.slice(1)].join(SEP)) : null;
+  return (alias && dictZh(country, [alias, ...segs.slice(1)].join(SEP))) || autoZh(country).get(path) || null;
+}
+
+// ---- 跨国家自动对齐译名 ----
+// 供应商各国用的是不同年代 / 自己改过名的分类（意大利「Mobili」、荷兰「Dierbenodigdheden」…），分类表里查不到。
+// 同一个 SKU 在各国是同一个商品、分类层级一一对应：拿它在已能翻译的国家（德国 / 美国 …）里的分类译名，
+// 按层级补给查不到的那一级。在分类计数子进程里算好存进 category_zh_auto，接口只读这张表（按国家缓存 60 秒）。
+const AUTO_TTL = 60000;
+const autoCache = new Map();
+let Q_AUTO = null;
+function autoZh(country) {
+  const hit = autoCache.get(country);
+  if (hit && Date.now() - hit.at < AUTO_TTL) return hit.map;
+  let map = new Map();
+  try {
+    if (!Q_AUTO) Q_AUTO = require('./db').prepare('SELECT category, zh FROM category_zh_auto WHERE country = ?');
+    map = new Map(Q_AUTO.all(country).map(r => [r.category, r.zh]));
+  } catch { /* 表还没建好时当作没有 */ }
+  autoCache.set(country, { at: Date.now(), map });
+  return map;
+}
+
+// 参照国家顺序：先用分类译名最全的
+const REF_ORDER = ['德国', '美国', '英国', '法国', '意大利', '西班牙', '荷兰', '波兰'];
+const SAMPLES = 5; // 每条分类路径最多看几个 SKU
+
+function learnCategoryZh(db, country) {
+  const hasMaster = (c) => !!db.prepare('SELECT 1 FROM country_master_uploads WHERE country = ? LIMIT 1').get(c);
+  const manual = (c) => new Map(db.prepare('SELECT category, zh FROM category_zh WHERE country = ?').all(c).map(r => [r.category, r.zh]));
+  const others = REF_ORDER.filter(c => c !== country);
+  const getters = new Map();
+  for (const c of others) {
+    const q = hasMaster(c)
+      ? db.prepare('SELECT category_path AS p FROM country_master_skus WHERE country = ? AND sku = ?')
+      : db.prepare("SELECT REPLACE(category_path, '/', ' > ') AS p FROM dropxl_products WHERE country = ? AND code = ?");
+    getters.set(c, { q, manual: manual(c), memo: new Map() });
+  }
+  const own = manual(country);
+  // 只用分类表 / 手工译名判断「这一级有没有译名」，不用自动学来的（不然学过一次就不再更新）
+  const baseZh = (c, path, ov) => {
+    const segs = path.split(SEP);
+    return segs.map((_, i) => {
+      const p = segs.slice(0, i + 1).join(SEP);
+      const h = ov?.get(p) || dictZh(c, p);
+      if (h) return h;
+      const alias = ROOT_ALIAS[LANG_OF_COUNTRY[c] || 'en']?.[segs[0]];
+      return alias ? dictZh(c, [alias, ...segs.slice(1, i + 1)].join(SEP)) : null;
+    });
+  };
+
+  // 找出缺译名的路径，每条留几个 SKU
+  const src = hasMaster(country)
+    ? db.prepare('SELECT sku AS k, category_path AS p FROM country_master_skus WHERE country = ?')
+    : db.prepare("SELECT code AS k, REPLACE(category_path, '/', ' > ') AS p FROM dropxl_products WHERE country = ?");
+  const need = new Map(); // fixed path → { zh: [...], skus: [] }
+  const checked = new Map();
+  for (const r of src.iterate(country)) {
+    if (!r.p) continue;
+    const path = displayPath(country, r.p);
+    let ent = checked.get(path);
+    if (ent === undefined) {
+      const zh = baseZh(country, path, own);
+      ent = zh.every(Boolean) ? null : { zh, skus: [] };
+      checked.set(path, ent);
+      if (ent) need.set(path, ent);
+    }
+    if (ent && ent.skus.length < SAMPLES) ent.skus.push(String(r.k));
+  }
+
+  const votes = new Map(); // prefix → Map(zh → 票数)
+  for (const [path, ent] of need) {
+    const segs = path.split(SEP);
+    for (const sku of ent.skus) {
+      for (const c of others) {
+        const g = getters.get(c);
+        const op = g.q.get(c, sku)?.p;
+        if (!op) continue;
+        const ofix = displayPath(c, op);
+        if (ofix.split(SEP).length !== segs.length) continue; // 层级对不上不用
+        let ozh = g.memo.get(ofix);
+        if (!ozh) { ozh = baseZh(c, ofix, g.manual); g.memo.set(ofix, ozh); }
+        if (!ozh.some(Boolean)) continue;
+        segs.forEach((_, i) => {
+          if (ent.zh[i] || !ozh[i]) return;
+          const prefix = segs.slice(0, i + 1).join(SEP);
+          if (!votes.has(prefix)) votes.set(prefix, new Map());
+          const v = votes.get(prefix);
+          v.set(ozh[i], (v.get(ozh[i]) || 0) + 1);
+        });
+        break; // 一个 SKU 用一个参照国家就够
+      }
+    }
+  }
+
+  const del = db.prepare('DELETE FROM category_zh_auto WHERE country = ?');
+  const ins = db.prepare('INSERT OR REPLACE INTO category_zh_auto (country, category, zh) VALUES (?, ?, ?)');
+  db.transaction(() => {
+    del.run(country);
+    for (const [prefix, v] of votes) ins.run(country, prefix, [...v].sort((a, b) => b[1] - a[1])[0][0]);
+  })();
+  return { missing: need.size, learned: votes.size };
 }
 function dictZh(country, path) {
   const d = dictOf(country);
@@ -182,4 +283,4 @@ function repairStoredCategories(db, country) {
   return fixed;
 }
 
-module.exports = { repairPath, displayPath, zhLeaf, zhPath, repairStoredCategories };
+module.exports = { repairPath, displayPath, zhLeaf, zhPath, repairStoredCategories, learnCategoryZh };
