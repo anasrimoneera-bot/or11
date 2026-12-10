@@ -5,7 +5,19 @@ const TAX = require('./category-taxonomy.json');
 
 // 供应商自定义、不在 Google 分类表里的分类名（按语言）：分类表没有译名时按最后一级名称补译
 const EXTRA_ZH = {
-  de: { 'TV-Möbel': '电视柜', Gartenboxen: '户外储物箱' },
+  de: { 'TV-Möbel': '电视柜', Gartenboxen: '户外储物箱', Andere: '其他' },
+  en: { Other: '其他', Others: '其他' },
+  fr: { Autre: '其他', Autres: '其他' },
+  it: { Altro: '其他', Altri: '其他' },
+  es: { Otro: '其他', Otros: '其他' },
+  nl: { Overig: '其他', Overige: '其他', Andere: '其他' },
+  pl: { Inne: '其他', Pozostałe: '其他' },
+};
+
+// 供应商用的是旧版 Google 分类：第一级名称跟现在的分类表不一样（下级照旧）。
+// 查不到译名时把第一级换成现名再查一次。
+const ROOT_ALIAS = {
+  de: { 'Tier- & Haustierbedarf': 'Tiere & Tierbedarf', 'Fahrzeuge & Zubehör': 'Fahrzeuge & Teile' },
 };
 
 const LANG_OF_COUNTRY = { 美国: 'en', 英国: 'en', 德国: 'de', 法国: 'fr', 荷兰: 'nl', 意大利: 'it', 西班牙: 'es', 波兰: 'pl' };
@@ -111,9 +123,16 @@ function displayPath(country, path) {
 // 其次整条路径匹配分类词典，再按最后一级名称找（名称唯一时）；找不到返回 null
 function zhLeaf(country, path, overrides) {
   if (!path) return null;
+  const hit = overrides?.get(path) || dictZh(country, path);
+  if (hit) return hit;
+  const segs = path.split(SEP);
+  const alias = ROOT_ALIAS[LANG_OF_COUNTRY[country] || 'en']?.[segs[0]];
+  return alias ? dictZh(country, [alias, ...segs.slice(1)].join(SEP)) : null;
+}
+function dictZh(country, path) {
   const d = dictOf(country);
   const leaf = path.split(SEP).pop();
-  return overrides?.get(path) || d.pathZh.get(path) || d.leafZh.get(leaf)
+  return d.pathZh.get(path) || d.leafZh.get(leaf)
     || d.loosePath.get(looseKey(path)) || d.looseLeaf.get(looseKey(leaf))
     || EXTRA_ZH[LANG_OF_COUNTRY[country] || 'en']?.[leaf] || null;
 }
