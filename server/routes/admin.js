@@ -320,6 +320,28 @@ router.post('/users/:id/balance', ownerRequired, (req, res) => {
   res.json({ ok: true, balance: newBal, currency });
 });
 
+// ============ 充值审核强制提醒（仅 BOSS）：待审核数量 + 浏览器 / 手机推送订阅 ============
+const notify = require('../notify');
+router.get('/recharges/pending-count', ownerRequired, (req, res) => {
+  res.json({ pending: notify.pendingRecharges() });
+});
+router.get('/push/key', ownerRequired, (req, res) => res.json({ publicKey: notify.getVapid().publicKey }));
+router.post('/push/subscribe', ownerRequired, (req, res) => {
+  const s = req.body?.subscription || {};
+  const endpoint = String(s.endpoint || '');
+  const p256dh = String(s.keys?.p256dh || '');
+  const auth = String(s.keys?.auth || '');
+  if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) return res.status(400).json({ error: '订阅信息无效' });
+  db.prepare(`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent`)
+    .run(req.user.id, endpoint, p256dh, auth, String(req.headers['user-agent'] || '').slice(0, 200));
+  res.json({ ok: true });
+});
+router.post('/push/test', ownerRequired, async (req, res) => {
+  const r = await notify.pushToOwners({ title: '🔔 通知测试', body: '能看到这条，说明充值审核提醒已开启', url: '/admin/recharges', tag: 'push-test' });
+  res.json(r);
+});
+
 // ============ 充值审核（仅 BOSS）：分销商提交回单 → 核对到账 → 通过即入账对应币种余额 ============
 router.get('/recharges', ownerRequired, (req, res) => {
   const { status = 'pending', limit = 50, offset = 0 } = req.query;

@@ -361,6 +361,18 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   db.exec("CREATE INDEX IF NOT EXISTS idx_master_cat_sort ON country_master_skus(country, category, CAST(sku AS INTEGER), sku)");
 })();
 
+// 浏览器 / 手机推送订阅（Web Push）：目前只给 BOSS 推送充值审核提醒
+db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)');
+
 // 分类自动译名：分类表里查不到的分类，按同一 SKU 在其它国家的分类译名对齐（分类计数子进程写入）
 db.exec(`CREATE TABLE IF NOT EXISTS category_zh_auto (
   country TEXT NOT NULL,

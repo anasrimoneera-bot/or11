@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import ErrorBoundary from './ErrorBoundary.jsx';
+import RechargeAlert from './RechargeAlert.jsx';
 
 const userMenu = [
   { to: '/dashboard', icon: '📊', label: '仪表板' },
@@ -132,6 +133,7 @@ export default function Layout({ user, setUser }) {
                 : <span className="badge bg-orange-100 text-orange-600">分销商</span>}
           </div>
         </header>
+        {user?.is_owner && <RechargeAlert />}
         <main className="flex-1 overflow-y-auto p-3 md:p-6">
           <ErrorBoundary key={location.pathname}>
             <Outlet />

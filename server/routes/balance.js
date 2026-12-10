@@ -59,6 +59,9 @@ router.post('/recharges', authRequired, upload.single('receipt'), (req, res) => 
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(req.user.id, currency, amount, txnRef, note, req.file.filename, req.file.originalname, req.file.mimetype);
     res.json({ ok: true, id: info.lastInsertRowid });
+    // 立即推送提醒 BOSS（异步，不影响本次提交）
+    const who = req.user.display_name || req.user.username || `用户#${req.user.id}`;
+    require('../notify').notifyRecharges(`${who} 提交充值 ${currency} ${amount}`);
   } catch (e) {
     dropFile();
     if (String(e.code).startsWith('SQLITE_CONSTRAINT')) return res.status(400).json({ error: '该转账流水号已提交过，请勿重复提交' });

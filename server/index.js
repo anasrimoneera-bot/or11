@@ -39,7 +39,7 @@ if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist, {
     setHeaders: (res, filePath) => {
       const base = path.basename(filePath);
-      if (base === 'index.html') {
+      if (base === 'index.html' || base === 'sw.js') {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       } else if (/\.(js|css)$/.test(base)) {
         // Vite 在文件名里加 content hash，可以放心 long cache
@@ -77,6 +77,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   }, 10_000);
   const heapMB = Math.round(require('v8').getHeapStatistics().heap_size_limit / 1048576);
   console.log(`DropXL ERP server listening on 0.0.0.0:${PORT} (堆上限 ${heapMB} MB)`);
+  // 充值申请待审核时每 30 分钟推送提醒 BOSS
+  try { require('./notify').startReminder(); } catch (e) { console.error('[push] reminder failed to start:', e); }
   // 启动自动同步调度器（6 小时一次，跑商品+订单双同步）
   // 可通过 DISABLE_AUTO_SYNC=1 关闭
   if (process.env.DISABLE_AUTO_SYNC !== '1') {
