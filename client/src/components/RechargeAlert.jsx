@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api from '../api';
 
 // BOSS 充值审核强制提醒：
 //  · 有待审核的充值申请时，除「充值审核」页外整个后台被弹窗挡住，只能点「去审核」
-//  · 没开浏览器 / 手机推送时顶部常驻提示开启（手机 Chrome 关着网页也能收到，由 /sw.js 显示）
+//  · 手机提醒靠邮件（国内手机 Chrome 连不上谷歌推送）：邮箱 / SMTP 没配好时顶部常驻提示
+//  · 电脑浏览器可另外开启推送通知（由 /sw.js 显示）
 const POLL_MS = 30000;
 const supported = () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
@@ -32,6 +33,20 @@ export default function RechargeAlert() {
   const [pending, setPending] = useState(0);
   const [perm, setPerm] = useState(() => (supported() ? Notification.permission : 'unsupported'));
   const [busy, setBusy] = useState(false);
+  const [mail, setMail] = useState(null);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => { api.get('/admin/recharges/alert-status').then(r => setMail(r.data)).catch(() => {}); }, [pathname]);
+  const testMail = async () => {
+    setTesting(true);
+    try {
+      const { data } = await api.post('/admin/recharges/alert-test');
+      alert(`测试邮件已发出（${data.mailed} 个邮箱），请在手机邮箱 App 里查收`);
+    } catch (e) {
+      alert(e.response?.data?.error || '发送失败');
+    } finally {
+      setTesting(false);
+    }
+  };
 
   useEffect(() => {
     let stop = false;
@@ -71,16 +86,30 @@ export default function RechargeAlert() {
   const onReviewPage = pathname.startsWith('/admin/recharges');
   return (
     <>
-      {perm !== 'granted' && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-800 text-sm px-3 md:px-6 py-2 flex items-center gap-2 flex-wrap">
-          <span>🔔 {perm === 'unsupported'
-            ? '当前浏览器不支持推送通知，充值审核提醒只能在打开后台时看到。手机请用 Chrome 打开（iPhone 需先「添加到主屏幕」）。'
-            : perm === 'denied'
-              ? '通知已被浏览器禁止，收不到充值审核提醒。请在地址栏左侧「网站设置」里允许通知后刷新页面。'
-              : '开启通知后，有充值申请时手机 / 电脑会立即提醒（网页关着也能收到）。'}</span>
+      {mail && (!mail.smtp || !mail.emails.length) && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-800 text-sm px-3 md:px-6 py-2">
+          📧 充值审核的手机提醒走邮件，现在还发不出去：
+          {!mail.emails.length && <> 请在 <Link to="/profile" className="underline font-medium">个人资料</Link> 填写邮箱</>}
+          {!mail.emails.length && !mail.smtp && '；'}
+          {!mail.smtp && <> 请在 <Link to="/admin/settings" className="underline font-medium">系统设置</Link> 配置 SMTP 邮件</>}
+          。手机装 QQ 邮箱等 App 并打开新邮件通知即可收到提醒。
           {perm === 'default' && (
-            <button onClick={enable} disabled={busy} className="btn btn-primary text-xs py-1 px-2 disabled:opacity-50">
-              {busy ? '开启中…' : '开启通知'}
+            <button onClick={enable} disabled={busy} className="ml-2 btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50">
+              {busy ? '开启中…' : '🔔 开启电脑浏览器通知'}
+            </button>
+          )}
+        </div>
+      )}
+      {mail?.smtp && mail.emails.length > 0 && onReviewPage && (
+        <div className="bg-green-50 border-b border-green-200 text-green-800 text-sm px-3 md:px-6 py-2 flex items-center gap-2 flex-wrap">
+          <span>📧 有充值申请时会发邮件到 {mail.emails.join('、')}（待审核期间每 30 分钟一次）</span>
+          <button onClick={testMail} disabled={testing} className="btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50">
+            {testing ? '发送中…' : '发测试邮件'}
+          </button>
+          {perm === 'default' && (
+            <button onClick={enable} disabled={busy} className="btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50"
+              title="电脑上的 Chrome 可以开启；国内手机一般连不上谷歌推送服务">
+              {busy ? '开启中…' : '🔔 开启电脑浏览器通知'}
             </button>
           )}
         </div>

@@ -1,4 +1,4 @@
-// BOSS 强制提醒：充值申请待审核时推送到 BOSS 已开启通知的浏览器 / 手机（Web Push，Chrome 手机端也能收到）。
+// BOSS 强制提醒：充值申请待审核时推送到 BOSS 已开启通知的浏览器（Web Push），同时发邮件（手机靠邮箱 App 提醒）。
 //  · 分销商提交充值申请时立即推送一次
 //  · 还有待审核的申请时，每 30 分钟再推送一次，直到全部审核完
 // VAPID 密钥首次使用时自动生成，存 settings 表；推送是异步网络请求，不阻塞主进程。
@@ -51,16 +51,43 @@ async function pushToOwners(payload) {
   return { subs: subs.length, sent };
 }
 
-// 有待审核的充值申请就推送；extra = 刚提交的那条申请的说明
-function notifyRecharges(extra = '') {
+// 邮件提醒：发到每个 BOSS 在「个人资料」填的邮箱（SMTP 用「系统设置」里配的）。
+// 国内手机的 Chrome 连不上谷歌推送服务，手机提醒靠邮箱 App（如 QQ 邮箱）的新邮件通知。
+const Q_OWNER_MAILS = db.prepare("SELECT DISTINCT TRIM(email) AS email FROM users WHERE is_owner = 1 AND email LIKE '%@%'");
+const SITE_URL = process.env.SITE_URL || 'https://erp.b2bsxlj.com';
+function ownerEmails() { return Q_OWNER_MAILS.all().map(r => r.email).filter(Boolean); }
+
+async function mailOwners(subject, text) {
+  const { isSmtpConfigured, sendMail } = require('./mailer');
+  const to = ownerEmails();
+  if (!to.length || !isSmtpConfigured()) return { mails: to.length, mailed: 0 };
+  let mailed = 0;
+  for (const addr of to) {
+    try { await sendMail({ to: addr, subject, text }); mailed++; }
+    catch (e) { console.error('[mail] 充值提醒发送失败', addr, e.message); }
+  }
+  return { mails: to.length, mailed };
+}
+
+// 有待审核的充值申请就提醒（浏览器推送 + 邮件）；extra = 刚提交的那条申请的说明
+async function notifyRecharges(extra = '') {
   const n = pendingRecharges();
-  if (!n) return Promise.resolve({ subs: 0, sent: 0 });
-  return pushToOwners({
-    title: `🧾 ${n} 条充值申请待审核`,
-    body: extra ? `${extra}\n请尽快到「充值审核」处理` : '请尽快到「充值审核」处理',
-    url: '/admin/recharges',
-    tag: 'recharge-pending',
-  }).catch(e => { console.error('[push] 推送失败', e.message); return { subs: 0, sent: 0 }; });
+  if (!n) return { subs: 0, sent: 0, mails: 0, mailed: 0 };
+  const title = `🧾 ${n} 条充值申请待审核`;
+  const body = extra ? `${extra}\n请尽快到「充值审核」处理` : '请尽快到「充值审核」处理';
+  const [p, m] = await Promise.all([
+    pushToOwners({ title, body, url: '/admin/recharges', tag: 'recharge-pending' })
+      .catch(e => { console.error('[push] 推送失败', e.message); return { subs: 0, sent: 0 }; }),
+    mailOwners(`【B2BSXLJ】${title}`, `${body}\n\n审核地址：${SITE_URL}/admin/recharges\n\n（还有待审核的充值申请时，每 30 分钟提醒一次）`)
+      .catch(e => { console.error('[mail] 充值提醒失败', e.message); return { mails: 0, mailed: 0 }; }),
+  ]);
+  return { ...p, ...m };
+}
+
+// 邮件提醒是否可用（给前端显示状态）
+function mailStatus() {
+  const { isSmtpConfigured } = require('./mailer');
+  return { smtp: isSmtpConfigured(), emails: ownerEmails() };
 }
 
 let timer = null;
@@ -70,4 +97,4 @@ function startReminder() {
   timer.unref?.();
 }
 
-module.exports = { getVapid, pushToOwners, notifyRecharges, pendingRecharges, startReminder };
+module.exports = { getVapid, pushToOwners, mailOwners, notifyRecharges, pendingRecharges, mailStatus, startReminder };

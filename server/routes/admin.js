@@ -325,6 +325,13 @@ const notify = require('../notify');
 router.get('/recharges/pending-count', ownerRequired, (req, res) => {
   res.json({ pending: notify.pendingRecharges() });
 });
+// 邮件提醒状态：SMTP 配好没有、发到哪些邮箱
+router.get('/recharges/alert-status', ownerRequired, (req, res) => res.json(notify.mailStatus()));
+router.post('/recharges/alert-test', ownerRequired, async (req, res) => {
+  const r = await notify.mailOwners('【B2BSXLJ】充值审核提醒测试', `收到这封邮件，说明有充值申请时会邮件提醒你。\n\n建议在手机上装 QQ 邮箱等 App 并打开新邮件通知。`);
+  if (!r.mailed) return res.status(400).json({ error: r.mails ? '发送失败，请检查「系统设置」里的 SMTP 设置' : '没有可发的邮箱：请在「个人资料」填写邮箱' });
+  res.json(r);
+});
 router.get('/push/key', ownerRequired, (req, res) => res.json({ publicKey: notify.getVapid().publicKey }));
 router.post('/push/subscribe', ownerRequired, (req, res) => {
   const s = req.body?.subscription || {};
