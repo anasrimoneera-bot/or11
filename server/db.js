@@ -549,6 +549,13 @@ CREATE TABLE IF NOT EXISTS store_listed_meta (
   updated_at TEXT,
   PRIMARY KEY (user_id, shop, country)
 );
+-- AI 工具登记的店铺名单（还没回传过上架数据的店铺也能在下拉里看到）
+CREATE TABLE IF NOT EXISTS shelf_stores (
+  user_id INTEGER NOT NULL,
+  shop TEXT NOT NULL,
+  updated_at TEXT,
+  PRIMARY KEY (user_id, shop)
+) WITHOUT ROWID;
 `);
 
 // 已有跟踪号却仍停在「待发货」的订单，启动时统一转为「已发货」（之后由同步/填写跟踪号时逐单维护）。

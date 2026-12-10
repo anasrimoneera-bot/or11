@@ -177,4 +177,22 @@ router.post('/listed', (req, res) => {
   child.send({ userId, shop, country, reportName, codes: clean });
 });
 
+// AI 工具登记店铺名单（凭店铺同步码），整份替换。
+// 产品展示的「店铺上架状态」下拉据此列出全部店铺，没回传过数据的显示「暂无数据」。
+router.post('/stores', (req, res) => {
+  const key = String(req.get('x-shelf-key') || '').trim();
+  const userId = key ? db.prepare('SELECT id FROM users WHERE shelf_sync_key = ?').get(key)?.id : null;
+  if (!userId) return res.status(401).json({ error: '同步码无效' });
+  const shops = req.body?.shops;
+  if (!Array.isArray(shops) || shops.length > 500) return res.status(400).json({ error: '参数错误' });
+  const clean = [...new Set(shops.map(s => String(s).trim().slice(0, 100)).filter(Boolean))];
+  const t = now();
+  db.transaction(() => {
+    db.prepare('DELETE FROM shelf_stores WHERE user_id = ?').run(userId);
+    const ins = db.prepare('INSERT INTO shelf_stores (user_id, shop, updated_at) VALUES (?, ?, ?)');
+    clean.forEach(s => ins.run(userId, s, t));
+  })();
+  res.json({ ok: true, count: clean.length });
+});
+
 module.exports = router;

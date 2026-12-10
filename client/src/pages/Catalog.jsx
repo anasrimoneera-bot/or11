@@ -215,9 +215,14 @@ export default function Catalog() {
               <select className="field py-1 text-xs w-auto" value={store} title="显示该店铺哪些 SKU 已上架（AI 工具下载商品报告后自动更新）"
                 onChange={e => update({ store: e.target.value || null, unl: e.target.value ? unlisted : false, page: 0 })}>
                 <option value="">店铺上架状态：不显示</option>
-                {stores.map(s => <option key={s.shop} value={s.shop}>{s.shop}（已上架 {s.sku_count}，{fmtTime(s.updated_at)}）</option>)}
+                {stores.map(s => <option key={s.shop} value={s.shop}>
+                  {s.sku_count == null ? `${s.shop}（暂无数据）` : `${s.shop}（已上架 ${s.sku_count}，${fmtTime(s.updated_at)}）`}
+                </option>)}
               </select>
-              {store && (
+              {store && stores.find(s => s.shop === store)?.sku_count == null && (
+                <span className="text-xs text-amber-600">该店铺在本国家还没回传上架数据（AI 工具跑一次该店铺该国家的任务后自动更新）</span>
+              )}
+              {store && stores.find(s => s.shop === store)?.sku_count != null && (
                 <label className="inline-flex items-center gap-1 cursor-pointer">
                   <input type="checkbox" checked={unlisted} onChange={e => update({ unl: e.target.checked, page: 0 })} /> 只看未上架
                 </label>

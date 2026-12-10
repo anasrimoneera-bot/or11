@@ -140,13 +140,22 @@ router.get('/', (req, res) => {
   });
 });
 
-// 当前账号在某国家有上架数据的店铺（AI 工具下载商品报告后回传）
+// 当前账号的店铺：AI 工具登记的全部店铺 + 在该国家回传过上架数据的店铺。
+// 没回传过数据的 sku_count 为 null（前端显示「暂无数据」）。
 router.get('/stores', (req, res) => {
   const country = resolveCountry(req.query.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
   res.json({
-    stores: db.prepare('SELECT shop, sku_count, report_name, updated_at FROM store_listed_meta WHERE user_id = ? AND country = ? ORDER BY shop')
-      .all(req.user.id, country),
+    stores: db.prepare(`
+      WITH names AS (
+        SELECT shop FROM shelf_stores WHERE user_id = ?
+        UNION SELECT shop FROM store_listed_meta WHERE user_id = ? AND country = ?
+      )
+      SELECT n.shop, m.sku_count, m.report_name, m.updated_at
+      FROM names n
+      LEFT JOIN store_listed_meta m ON m.user_id = ? AND m.country = ? AND m.shop = n.shop
+      ORDER BY n.shop`)
+      .all(req.user.id, req.user.id, country, req.user.id, country),
   });
 });
 
