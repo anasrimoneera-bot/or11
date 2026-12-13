@@ -8,6 +8,8 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+// imapflow 用 globalThis.crypto.getRandomValues，Node 18 没有这个全局对象（Node 19+ 才默认有）
+if (!globalThis.crypto) globalThis.crypto = require('crypto').webcrypto;
 const { ImapFlow } = require('imapflow');
 const { simpleParser } = require('mailparser');
 const db = require('../db');
