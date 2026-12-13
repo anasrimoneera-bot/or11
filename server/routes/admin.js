@@ -11,6 +11,7 @@ const { pushOrderToSupplier, ensurePushed, withUserLock } = require('../supplier
 const { attachOrderSkus } = require('../orderSkus');
 const { refundOrderBalance } = require('../orderRefund');
 const wallet = require('../wallet');
+const asMail = require('../aftersalesMail');
 
 const router = express.Router();
 router.use(authRequired, adminRequired, audit);
@@ -1176,8 +1177,8 @@ router.get('/aftersales', (req, res) => {
   if (order_no) { conds.push('t.order_no LIKE ?'); args.push(`%${order_no.trim()}%`); }
   if (shop_name) { conds.push('po.shop_name LIKE ?'); args.push(`%${shop_name.trim()}%`); }
   if (q) {
-    conds.push('(t.order_no LIKE ? OR t.title LIKE ? OR u.username LIKE ? OR po.shop_name LIKE ?)');
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    conds.push('(t.order_no LIKE ? OR t.title LIKE ? OR u.username LIKE ? OR po.shop_name LIKE ? OR t.supplier_order_id LIKE ? OR po.dropxl_order_id LIKE ?)');
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
   const baseFrom = `
@@ -1187,7 +1188,8 @@ router.get('/aftersales', (req, res) => {
   `;
   const rows = db.prepare(`
     SELECT t.*, u.username, u.display_name, po.shop_name, po.created_at AS order_created_at,
-           po.id AS po_id, po.country AS po_country
+           po.id AS po_id, po.country AS po_country,
+           COALESCE(NULLIF(t.supplier_order_id, ''), po.dropxl_order_id) AS supplier_id
     ${baseFrom}
     ${where}
     ORDER BY t.created_at DESC LIMIT ? OFFSET ?
@@ -1206,8 +1208,12 @@ router.get('/aftersales', (req, res) => {
 
 router.get('/aftersales/:id', (req, res) => {
   const t = db.prepare(`
-    SELECT t.*, u.username, u.display_name FROM aftersales_tickets t
-    JOIN users u ON u.id = t.user_id WHERE t.id = ?
+    SELECT t.*, u.username, u.display_name,
+           COALESCE(NULLIF(t.supplier_order_id, ''), po.dropxl_order_id) AS supplier_id
+    FROM aftersales_tickets t
+    JOIN users u ON u.id = t.user_id
+    LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
+    WHERE t.id = ?
   `).get(req.params.id);
   if (!t) return res.status(404).json({ error: '工单不存在' });
   // 管理员打开详情即视为已读分销商的新消息
@@ -1217,7 +1223,49 @@ router.get('/aftersales/:id', (req, res) => {
     .map(m => ({ ...m, mine: !!m.is_admin && m.author === req.user.username }));
   const attachments = db.prepare('SELECT id, message_id, original_name, mimetype, size, created_at FROM aftersales_attachments WHERE ticket_id = ?').all(t.id);
   // pay_currency：关联订单的付款币种，售后退款按此币种原路退回
-  res.json({ ...t, pay_currency: refundCurrencyOf(t), messages, attachments });
+  res.json({ ...t, pay_currency: refundCurrencyOf(t), messages, attachments, supplier_mails: asMail.mailsForTicket(t.id) });
+});
+
+// ---- 售后工单 ↔ 供应商售后邮箱 ----
+// 一键发送前预览：主题/正文（带 Order #供应商ID）、可勾选的附件、缺什么配置
+router.get('/aftersales/:id/supplier-mail/preview', (req, res) => {
+  try { res.json(asMail.preview(Number(req.params.id))); }
+  catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+router.post('/aftersales/:id/supplier-mail', async (req, res) => {
+  const { body, attachment_ids, supplier_order_id } = req.body || {};
+  try {
+    const r = await asMail.sendToSupplier(Number(req.params.id), {
+      body, attachmentIds: attachment_ids, supplierOrderId: supplier_order_id, admin: req.user.username,
+    });
+    setAudit(res, { target_id: String(req.params.id), summary: `售后工单 #${req.params.id} 发邮件给供应商（Order #${r.supplier_order_id}，附件 ${r.attachments} 个）` });
+    res.json({ ok: true, ...r });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// 审核供应商回信：通过 = 作为管理员消息转给分销商（可先改内容、勾选附件）；驳回 = 不转
+router.post('/aftersales/supplier-mails/:mid/approve', (req, res) => {
+  const { content, file_ids } = req.body || {};
+  try {
+    asMail.approveReply(Number(req.params.mid), { content, fileIds: file_ids, admin: req.user.username });
+    setAudit(res, { target_id: String(req.params.mid), summary: `审核通过供应商回信 #${req.params.mid}，已转给分销商` });
+    res.json({ ok: true });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+router.post('/aftersales/supplier-mails/:mid/reject', (req, res) => {
+  try {
+    asMail.rejectReply(Number(req.params.mid), req.user.username);
+    setAudit(res, { target_id: String(req.params.mid), summary: `驳回供应商回信 #${req.params.mid}（不转给分销商）` });
+    res.json({ ok: true });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// 立即收取供应商回信（平时每 3 分钟自动收一次）
+router.post('/aftersales/supplier-mail/fetch', async (req, res) => {
+  res.json(await asMail.fetchNow());
 });
 
 // 管理员/BOSS 代用户提交售后工单（客服代提、历史订单补录）
@@ -1639,6 +1687,30 @@ router.put('/settings', permRequired('settings'), (req, res) => {
     setAudit(res, { summary: k ? '更新汇率 API Key' : '清空汇率 API Key' });
   }
   res.json({ ok: true, exchange_rate_cny_per_usd: getExchangeRate() });
+});
+
+// ============ 售后邮箱（仅店主）：我的售后发件/收件邮箱 + 各国家供应商售后邮箱 ============
+// 供应商邮箱只写不读：任何接口都不返回邮箱本身，只返回哪些国家已配置
+router.get('/settings/aftersales-mail', ownerRequired, (req, res) => res.json(asMail.publicConfig()));
+router.put('/settings/aftersales-mail', ownerRequired, (req, res) => {
+  try {
+    const body = req.body || {};
+    asMail.saveConfig(body);
+    if (body.suppliers) asMail.saveSupplierEmails(body.suppliers);
+    setAudit(res, { summary: '更新售后邮箱设置' });
+    res.json({ ok: true, ...asMail.publicConfig() });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+// 测试：SMTP 登录 + IMAP 收一次
+router.post('/settings/aftersales-mail/test', ownerRequired, async (req, res) => {
+  const c = asMail.getConfig();
+  const out = { smtp: null, imap: null };
+  if (asMail.canSend(c)) {
+    const t = require('nodemailer').createTransport({ host: c.smtpHost, port: c.smtpPort, secure: c.smtpSecure, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000 });
+    try { await t.verify(); out.smtp = 'ok'; } catch (e) { out.smtp = String(e.message || e); } finally { t.close(); }
+  } else out.smtp = '未配置';
+  out.imap = asMail.canReceive(c) ? ((r) => (r.ok ? 'ok' : r.error))(await asMail.fetchNow()) : '未配置';
+  res.json(out);
 });
 
 // ============ SMTP 邮件设置（仅店主：用于 BOSS 密码找回，管理员可改会导致验证码被截获） ============

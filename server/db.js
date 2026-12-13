@@ -547,6 +547,40 @@ ensureColumn('aftersales_tickets', 'admin_unread', 'INTEGER DEFAULT 0');
 // 售后沟通消息撤回：撤回后保留记录（显示「已撤回」），清空内容并删除该消息的附件记录
 ensureColumn('aftersales_messages', 'recalled', 'INTEGER DEFAULT 0');
 
+// 售后工单 ↔ 供应商售后邮箱：一键发邮件给供应商、收取供应商回信（管理员审核后才转给分销商）
+// supplier_order_id：手动填的供应商订单号（关联订单没有 dropxl_order_id 时用），邮件里写成 Order #<id>
+// supplier_pending：待审核的供应商回信条数（列表页显示提醒，不用每次 COUNT）
+ensureColumn('aftersales_tickets', 'supplier_order_id', 'TEXT');
+ensureColumn('aftersales_tickets', 'supplier_pending', 'INTEGER DEFAULT 0');
+db.exec(`
+CREATE TABLE IF NOT EXISTS aftersales_supplier_mails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL,
+  direction TEXT NOT NULL,            -- out = 发给供应商；in = 供应商回信
+  message_id TEXT,
+  subject TEXT,
+  body TEXT,
+  status TEXT,                        -- out: sent；in: pending / approved / rejected
+  author TEXT,                        -- out: 发送的管理员；in: 审核的管理员
+  reviewed_at TEXT,
+  relayed_message_id INTEGER,         -- 审核通过后生成的 aftersales_messages.id
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_as_supplier_mails_msgid ON aftersales_supplier_mails(message_id);
+CREATE INDEX IF NOT EXISTS idx_as_supplier_mails_ticket ON aftersales_supplier_mails(ticket_id);
+CREATE TABLE IF NOT EXISTS aftersales_supplier_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mail_id INTEGER NOT NULL,
+  ticket_id INTEGER NOT NULL,
+  filename TEXT NOT NULL,
+  original_name TEXT,
+  mimetype TEXT,
+  size INTEGER,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_as_supplier_files_mail ON aftersales_supplier_files(mail_id);
+`);
+
 // 确认采购（转入待发货）的时间：订单列表据此给 12 小时内新确认的订单显示「新」标识
 ensureColumn('purchase_orders', 'confirmed_at', 'TEXT');
 

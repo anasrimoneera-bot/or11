@@ -101,7 +101,7 @@ export default function AdminAfterSales() {
         </div>
         <div className="flex-1 min-w-[200px]">
           <label className="text-xs text-gray-500 block">关键词</label>
-          <input className="field" value={q} onChange={e => setQ(e.target.value)} placeholder="标题/用户名/订单号/店铺" onKeyDown={e => e.key === 'Enter' && onSearch()} />
+          <input className="field" value={q} onChange={e => setQ(e.target.value)} placeholder="标题/用户名/订单号/店铺/供应商ID" onKeyDown={e => e.key === 'Enter' && onSearch()} />
         </div>
         <div className="flex gap-2">
           <button onClick={onSearch} className="btn btn-primary">🔍 搜索</button>
@@ -121,12 +121,14 @@ export default function AdminAfterSales() {
                     <span className="badge bg-yellow-100 text-yellow-700">{t.priority}</span>
                     <span className={`badge ${statusColor[t.status] || 'bg-gray-100'}`}>{statusLabel[t.status]}</span>
                     {!!t.admin_unread && <span className="badge bg-red-500 text-white animate-pulse">🔔 新消息</span>}
+                    {t.supplier_pending > 0 && <span className="badge bg-purple-600 text-white">📨 供应商回信待审核 {t.supplier_pending}</span>}
                   </div>
                   <div className="text-sm text-gray-600 mt-1">
                     用户: <b>{t.display_name || t.username}</b> &nbsp;
                     店铺: <b>{t.shop_name || '-'}</b> &nbsp;
                     订单: <span className="font-mono">{t.order_no}</span> &nbsp;
-                    国家: {t.country || '-'}
+                    国家: {t.country || '-'} &nbsp;
+                    供应商ID: <span className="font-mono">{t.supplier_id ? `Order #${t.supplier_id}` : '-'}</span>
                   </div>
                   <div className="text-xs text-gray-500 mt-0.5">下单时间: {t.order_created_at || '-'}</div>
                   <div className="text-sm text-gray-700 mt-1 line-clamp-2">{t.description}</div>
@@ -338,7 +340,9 @@ function Detail({ id, onClose, onChanged }) {
               <Field label="国家" value={t.country} />
               <Field label="原因" value={t.reason} />
               <Field label="用户" value={`${t.display_name || ''} (${t.username})`} />
+              <Field label="供应商ID" value={t.supplier_id ? `Order #${t.supplier_id}` : ''} />
             </div>
+            <SupplierMailPanel t={t} reload={load} onChanged={onChanged} />
             <div>
               <div className="text-sm font-medium">详细说明</div>
               <div className="bg-gray-50 p-3 rounded mt-1 whitespace-pre-wrap text-sm">{t.description}</div>
@@ -432,4 +436,177 @@ function Detail({ id, onClose, onChanged }) {
 
 function Field({ label, value }) {
   return <div><div className="text-xs text-gray-500">{label}</div><div>{value || '-'}</div></div>;
+}
+
+// 供应商售后邮件：一键发给该国家供应商售后邮箱 + 供应商回信（待审核 → 通过后才转给分销商）
+// 供应商邮箱地址前端永远拿不到（后端不返回），这里只显示发送/回信内容
+function SupplierMailPanel({ t, reload, onChanged }) {
+  const [compose, setCompose] = useState(null); // 预览数据
+  const [sending, setSending] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const mails = t.supplier_mails || [];
+
+  const openFile = async (fid) => {
+    const w = window.open('', '_blank');
+    try {
+      const { data } = await api.post(`/aftersales/supplier-files/${fid}/ticket`);
+      const url = `/api/aftersales/supplier-files/${fid}?ticket=${encodeURIComponent(data.ticket)}`;
+      if (w) w.location = url; else window.location = url;
+    } catch (e) {
+      if (w) w.close();
+      alert(e.response?.data?.error || '附件打开失败');
+    }
+  };
+
+  const openCompose = async () => {
+    try {
+      const { data } = await api.get(`/admin/aftersales/${t.id}/supplier-mail/preview`);
+      setCompose({ ...data, picked: data.attachments.map(a => a.id) });
+    } catch (e) { alert(e.response?.data?.error || '打开失败'); }
+  };
+  // 供应商ID 改了以后重新生成默认正文
+  const regen = (sid) => {
+    const tag = `Order #${sid}`;
+    setCompose(c => ({
+      ...c, supplier_order_id: sid,
+      subject: sid ? `After-sales request - ${tag} [Ref AS${t.id}]` : '',
+      body: c.body ? c.body.replace(/Order #[^\s"]*/g, tag) : c.body,
+    }));
+  };
+  const send = async () => {
+    if (!compose.supplier_order_id?.trim()) return alert('请填写供应商ID（供应商靠 Order #供应商ID 识别订单）');
+    if (!confirm(`确认把这封售后邮件发给「${compose.country}」供应商售后邮箱？`)) return;
+    setSending(true);
+    try {
+      const { data } = await api.post(`/admin/aftersales/${t.id}/supplier-mail`, {
+        body: compose.body, attachment_ids: compose.picked, supplier_order_id: compose.supplier_order_id.trim(),
+      });
+      alert(`✓ 已发送（Order #${data.supplier_order_id}，附件 ${data.attachments} 个）`);
+      setCompose(null); reload(); onChanged();
+    } catch (e) { alert(e.response?.data?.error || '发送失败'); }
+    finally { setSending(false); }
+  };
+  const fetchNow = async () => {
+    setFetching(true);
+    try {
+      const { data } = await api.post('/admin/aftersales/supplier-mail/fetch');
+      if (!data.ok) alert(data.error || '收取失败');
+      else alert(`收取完成：新回信 ${data.matched || 0} 封${data.unmatched ? `，${data.unmatched} 封供应商邮件对不上工单` : ''}`);
+      reload(); onChanged();
+    } catch (e) { alert(e.response?.data?.error || '收取失败'); }
+    finally { setFetching(false); }
+  };
+
+  return (
+    <div className="border border-purple-200 rounded p-3 bg-purple-50/40">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="text-sm font-medium text-purple-800">📧 供应商售后邮件</div>
+        <div className="flex gap-2">
+          <button className="btn btn-ghost border text-xs" disabled={fetching} onClick={fetchNow}>{fetching ? '收取中...' : '🔄 收取回信'}</button>
+          <button className="btn btn-primary text-xs" onClick={openCompose}>📤 一键发给供应商</button>
+        </div>
+      </div>
+      <div className="space-y-2 max-h-72 overflow-y-auto">
+        {mails.map(m => <SupplierMail key={m.id} m={m} openFile={openFile} reload={reload} onChanged={onChanged} />)}
+        {mails.length === 0 && <div className="text-xs text-gray-400">还没有和供应商的邮件往来</div>}
+      </div>
+
+      {compose && (
+        <div className="fixed inset-0 bg-black/40 z-[60] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl flex flex-col" style={{ maxHeight: '90vh' }}>
+            <div className="flex justify-between items-center p-4 border-b">
+              <div className="font-bold">📤 发给「{compose.country || '-'}」供应商售后邮箱</div>
+              <button onClick={() => setCompose(null)} className="text-gray-400 text-2xl leading-none">×</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
+              {compose.problems?.length > 0 && (
+                <div className="bg-red-50 border border-red-200 text-red-700 rounded p-2 text-xs">{compose.problems.map((p, i) => <div key={i}>⚠️ {p}</div>)}</div>
+              )}
+              <div>
+                <label className="text-xs text-gray-500 block mb-0.5">供应商ID *（邮件里写成 Order #供应商ID）</label>
+                <input className="field w-full font-mono" value={compose.supplier_order_id || ''} onChange={e => regen(e.target.value.trim())} placeholder="订单没有供应商ID时手动填写" />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 block mb-0.5">主题</label>
+                <div className="field w-full bg-gray-50 font-mono text-xs">{compose.subject || '-'}</div>
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 block mb-0.5">正文（可修改；分销商写的说明如果是中文，建议翻译成英文）</label>
+                <textarea className="field w-full font-mono text-xs" rows="12" placeholder="留空 = 用默认英文模板（填好供应商ID后发送）" value={compose.body} onChange={e => setCompose(c => ({ ...c, body: e.target.value }))} />
+              </div>
+              <div>
+                <label className="text-xs text-gray-500 block mb-1">附件（分销商提供的文件，默认全选）</label>
+                {compose.attachments.length === 0 && <div className="text-xs text-gray-400">没有附件</div>}
+                {compose.attachments.map(a => (
+                  <label key={a.id} className="flex items-center gap-2 text-xs py-0.5">
+                    <input type="checkbox" checked={compose.picked.includes(a.id)}
+                      onChange={e => setCompose(c => ({ ...c, picked: e.target.checked ? [...c.picked, a.id] : c.picked.filter(x => x !== a.id) }))} />
+                    📎 {a.original_name} <span className="text-gray-400">{(a.size / 1024).toFixed(0)} KB</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 p-4 border-t">
+              <button onClick={() => setCompose(null)} className="btn btn-ghost border">取消</button>
+              <button disabled={sending || compose.problems?.length > 0} onClick={send} className="btn btn-primary">{sending ? '发送中...' : '📤 发送'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const mailStatus = {
+  sent: ['已发送', 'bg-blue-100 text-blue-700'],
+  pending: ['待审核', 'bg-purple-600 text-white'],
+  approved: ['已转给分销商', 'bg-green-100 text-green-700'],
+  rejected: ['已驳回（未转）', 'bg-gray-100 text-gray-600'],
+};
+
+function SupplierMail({ m, openFile, reload, onChanged }) {
+  const [edit, setEdit] = useState(m.body || '');
+  const [picked, setPicked] = useState(m.files.map(f => f.id));
+  const [busy, setBusy] = useState(false);
+  const out = m.direction === 'out';
+  const [label, color] = mailStatus[m.status] || [m.status, 'bg-gray-100'];
+
+  const act = async (kind) => {
+    if (kind === 'approve' && !confirm('确认把这封供应商回信（下面编辑后的内容和勾选的附件）转给分销商？')) return;
+    if (kind === 'reject' && !confirm('驳回后这封回信不会转给分销商，确认？')) return;
+    setBusy(true);
+    try {
+      await api.post(`/admin/aftersales/supplier-mails/${m.id}/${kind}`, kind === 'approve' ? { content: edit, file_ids: picked } : {});
+      reload(); onChanged();
+    } catch (e) { alert(e.response?.data?.error || '操作失败'); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className={`p-2 rounded text-sm border ${out ? 'bg-white ml-6' : 'bg-white mr-6 border-purple-300'}`}>
+      <div className="text-xs text-gray-500 flex flex-wrap items-center gap-2">
+        <span>{out ? `📤 发给供应商${m.author ? ` · ${m.author}` : ''}` : '📨 供应商回信'} · {m.created_at}</span>
+        <span className={`badge ${color}`}>{label}</span>
+        {!out && m.status !== 'pending' && m.author && <span>审核：{m.author}</span>}
+      </div>
+      {m.subject && <div className="text-xs text-gray-600 mt-1 font-mono">{m.subject}</div>}
+      {out || m.status !== 'pending'
+        ? <div className="mt-1 whitespace-pre-wrap text-xs">{m.body}</div>
+        : <textarea className="field w-full mt-1 text-xs" rows="6" value={edit} onChange={e => setEdit(e.target.value)} title="可先修改再转给分销商（去掉供应商签名、联系方式等）" />}
+      {m.files.map(f => (
+        <div key={f.id} className="mt-1 flex items-center gap-1 text-xs">
+          {!out && m.status === 'pending' && (
+            <input type="checkbox" checked={picked.includes(f.id)} onChange={e => setPicked(p => e.target.checked ? [...p, f.id] : p.filter(x => x !== f.id))} />
+          )}
+          <button type="button" onClick={() => openFile(f.id)} className="border rounded px-2 py-0.5 bg-white hover:bg-gray-50">📎 {f.original_name}</button>
+        </div>
+      ))}
+      {!out && m.status === 'pending' && (
+        <div className="flex gap-2 mt-2">
+          <button disabled={busy} className="btn btn-primary text-xs" onClick={() => act('approve')}>✓ 审核通过，转给分销商</button>
+          <button disabled={busy} className="btn btn-ghost border text-xs" onClick={() => act('reject')}>✕ 驳回</button>
+        </div>
+      )}
+    </div>
+  );
 }

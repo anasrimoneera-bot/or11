@@ -14,6 +14,7 @@ export default function AdminSettings({ user }) {
       <AmazonRatesCard />
       <DropxlAccountsCard />
       {user?.is_owner && <SmtpCard />}
+      {user?.is_owner && <AftersalesMailCard />}
     </div>
   );
 }
@@ -96,6 +97,117 @@ function SmtpCard() {
         <button onClick={save} disabled={saving} className="btn btn-primary text-sm">{saving ? '保存中...' : '保存'}</button>
         <button onClick={test} disabled={testing} className="btn btn-ghost border text-sm">{testing ? '发送中...' : '📨 发送测试邮件'}</button>
         {msg && <span className="text-sm text-green-600">{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
+// 售后邮箱（仅 BOSS）：售后工单「一键发给供应商」用的发件邮箱 + 收供应商回信的 IMAP，
+// 以及各国家供应商售后邮箱（只写不读：保存后任何人都看不到地址，只显示「已配置」）
+function AftersalesMailCard() {
+  const [f, setF] = useState(null);
+  const [sup, setSup] = useState({});
+  const [cleared, setCleared] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [msg, setMsg] = useState('');
+  const apply = (d) => {
+    setF({ address: d.address || '', user: d.user || '', pass: '', pass_set: !!d.pass_set,
+      smtp_host: d.smtp_host || '', smtp_port: d.smtp_port || 465, smtp_secure: !!d.smtp_secure,
+      imap_host: d.imap_host || '', imap_port: d.imap_port || 993, imap_secure: !!d.imap_secure,
+      countries: d.countries || [], configured: d.supplier_configured || [], last_run: d.last_run });
+    setSup({}); setCleared([]);
+  };
+  useEffect(() => { api.get('/admin/settings/aftersales-mail').then(r => apply(r.data)); }, []);
+  if (!f) return null;
+  const set = (k, v) => setF(p => ({ ...p, [k]: v }));
+
+  const save = async () => {
+    setSaving(true); setMsg('');
+    try {
+      const { data } = await api.put('/admin/settings/aftersales-mail', {
+        address: f.address, user: f.user, pass: f.pass,
+        smtp_host: f.smtp_host, smtp_port: Number(f.smtp_port), smtp_secure: f.smtp_secure,
+        imap_host: f.imap_host, imap_port: Number(f.imap_port), imap_secure: f.imap_secure,
+        suppliers: {
+          ...Object.fromEntries(Object.entries(sup).filter(([, v]) => v.trim())),
+          ...Object.fromEntries(cleared.map(c => [c, ''])),
+        },
+      });
+      apply(data); setMsg('✓ 已保存');
+    } catch (e) { alert(e.response?.data?.error || '保存失败'); }
+    finally { setSaving(false); }
+  };
+  const clearSupplier = (c) => {
+    if (!confirm(`清除「${c}」的供应商售后邮箱？`)) return;
+    setCleared(p => [...new Set([...p, c])]);
+    setSup(p => ({ ...p, [c]: '' }));
+  };
+  const test = async () => {
+    setTesting(true); setMsg('');
+    try {
+      const { data } = await api.post('/admin/settings/aftersales-mail/test');
+      alert(`发信(SMTP)：${data.smtp === 'ok' ? '✓ 正常' : data.smtp}\n收信(IMAP)：${data.imap === 'ok' ? '✓ 正常' : data.imap}`);
+      api.get('/admin/settings/aftersales-mail').then(r => setF(p => ({ ...p, last_run: r.data.last_run })));
+    } catch (e) { alert(e.response?.data?.error || '测试失败'); }
+    finally { setTesting(false); }
+  };
+  const lr = f.last_run;
+
+  return (
+    <div className="bg-white rounded-xl shadow border p-5 space-y-3">
+      <div className="border-b pb-3">
+        <div className="font-semibold">📮 售后邮箱 <span className="badge bg-red-100 text-red-700 ml-1">仅 BOSS</span></div>
+        <div className="text-xs text-gray-500 mt-1">
+          售后工单里「一键发给供应商」从这个邮箱发出；服务器每 3 分钟用 IMAP 收一次这个邮箱里供应商的回信，
+          挂到对应工单等管理员审核。供应商售后邮箱<b>保存后任何人（包括你）都看不到地址</b>，只显示是否已配置。
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+        <label className="block"><span className="text-xs text-gray-500">我的售后邮箱（发件人）</span>
+          <input className="field w-full" value={f.address} onChange={e => set('address', e.target.value)} placeholder="aftersales@example.com" /></label>
+        <label className="block"><span className="text-xs text-gray-500">登录账号（留空=同邮箱）</span>
+          <input className="field w-full" value={f.user} onChange={e => set('user', e.target.value)} /></label>
+        <label className="block sm:col-span-2"><span className="text-xs text-gray-500">密码 / 授权码 {f.pass_set && <span className="text-green-600">（已配置，留空=不修改）</span>}</span>
+          <input type="password" className="field w-full" value={f.pass} onChange={e => set('pass', e.target.value)} autoComplete="new-password" placeholder={f.pass_set ? '留空保持不变' : 'QQ/163/Gmail 需用授权码或应用专用密码'} /></label>
+        <label className="block"><span className="text-xs text-gray-500">SMTP 服务器（发信）</span>
+          <input className="field w-full" value={f.smtp_host} onChange={e => set('smtp_host', e.target.value)} placeholder="smtp.qq.com" /></label>
+        <div className="flex gap-2 items-end">
+          <label className="block flex-1"><span className="text-xs text-gray-500">端口</span>
+            <input type="number" className="field w-full" value={f.smtp_port} onChange={e => set('smtp_port', e.target.value)} /></label>
+          <label className="flex items-center gap-1 pb-2 text-xs"><input type="checkbox" checked={f.smtp_secure} onChange={e => set('smtp_secure', e.target.checked)} />SSL</label>
+        </div>
+        <label className="block"><span className="text-xs text-gray-500">IMAP 服务器（收回信）</span>
+          <input className="field w-full" value={f.imap_host} onChange={e => set('imap_host', e.target.value)} placeholder="imap.qq.com" /></label>
+        <div className="flex gap-2 items-end">
+          <label className="block flex-1"><span className="text-xs text-gray-500">端口</span>
+            <input type="number" className="field w-full" value={f.imap_port} onChange={e => set('imap_port', e.target.value)} /></label>
+          <label className="flex items-center gap-1 pb-2 text-xs"><input type="checkbox" checked={f.imap_secure} onChange={e => set('imap_secure', e.target.checked)} />SSL</label>
+        </div>
+      </div>
+      <div className="pt-2">
+        <div className="text-sm font-medium mb-1">各国家供应商售后邮箱</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
+          {f.countries.map(c => {
+            const has = f.configured.includes(c);
+            const v = sup[c];
+            return (
+              <div key={c} className="flex items-center gap-2">
+                <span className="w-12 shrink-0">{c}</span>
+                <input type="email" className="field flex-1" value={v || ''} autoComplete="off"
+                  placeholder={cleared.includes(c) ? '保存后清除' : (has ? '✓ 已配置（留空=不修改）' : '未配置')}
+                  onChange={e => { setCleared(p => p.filter(x => x !== c)); setSup(p => ({ ...p, [c]: e.target.value })); }} />
+                {has && <button type="button" className="text-xs text-red-500" onClick={() => clearSupplier(c)}>清除</button>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <button onClick={save} disabled={saving} className="btn btn-primary text-sm">{saving ? '保存中...' : '保存'}</button>
+        <button onClick={test} disabled={testing} className="btn btn-ghost border text-sm">{testing ? '测试中...' : '🔌 测试发信 + 收信'}</button>
+        {msg && <span className="text-sm text-green-600">{msg}</span>}
+        {lr && <span className="text-xs text-gray-500">上次收信：{new Date(lr.at).toLocaleString('zh-CN', { hour12: false })} {lr.ok ? `✓ 新回信 ${lr.matched || 0}${lr.unmatched ? `，对不上工单 ${lr.unmatched}` : ''}` : `✕ ${lr.error}`}</span>}
       </div>
     </div>
   );

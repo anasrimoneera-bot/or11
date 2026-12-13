@@ -29,7 +29,7 @@ const storage = multer.diskStorage({
 const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 } });
 
 // 管理员备注 / 管理员侧未读标记仅供管理员内部使用，不返回给分销商
-const forDistributor = ({ admin_note, admin_unread, _po_id, _po_country, ...t }) => t;
+const forDistributor = ({ admin_note, admin_unread, supplier_order_id, supplier_pending, _po_id, _po_country, ...t }) => t;
 // 工单列表附关联订单的 SKU 商品主图（sku_images）：按订单号唯一索引点查本人订单，只取 id/国家
 const Q_TICKET_ORDER = db.prepare('SELECT id, country FROM purchase_orders WHERE order_no = ? AND user_id = ?');
 
@@ -123,6 +123,24 @@ router.get('/attachments/:id', authOrTicket('aftersales-att', (req, p) => (
   res.setHeader('Content-Type', att.mimetype || 'application/octet-stream');
   res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(att.original_name || att.filename)}"`);
   res.sendFile(path.join(UPLOAD_DIR, att.filename));
+});
+
+// 供应商回信里的附件（审核前只有管理员能看；审核通过后会复制成工单附件给分销商）
+router.post('/supplier-files/:id/ticket', authRequired, (req, res) => {
+  if (!req.user.is_admin) return res.status(403).json({ error: '无权访问' });
+  const f = db.prepare('SELECT id FROM aftersales_supplier_files WHERE id = ?').get(req.params.id);
+  if (!f) return res.status(404).json({ error: '附件不存在' });
+  res.json({ ticket: signTicket('aftersales-supplier-file', { fid: f.id }, '60s') });
+});
+router.get('/supplier-files/:id', authOrTicket('aftersales-supplier-file', (req, p) => (
+  String(p.fid) === String(req.params.id) ? null : '票据与请求附件不符'
+)), (req, res) => {
+  if (!req.user._viaTicket && !req.user.is_admin) return res.status(403).end();
+  const f = db.prepare('SELECT * FROM aftersales_supplier_files WHERE id = ?').get(req.params.id);
+  if (!f) return res.status(404).end();
+  res.setHeader('Content-Type', f.mimetype || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(f.original_name || f.filename)}"`);
+  res.sendFile(path.join(UPLOAD_DIR, f.filename));
 });
 
 router.post('/', authRequired, upload.array('files', 10), (req, res) => {

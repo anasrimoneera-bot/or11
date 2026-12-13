@@ -90,3 +90,9 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 ### 约定
 - 提交信息用中文，格式 `type(scope): 描述`。
 - 改动尽量小、贴合现有风格，不顺手重构无关代码。
+
+### 售后工单 ↔ 供应商售后邮箱（`server/aftersalesMail.js` + `server/workers/aftersalesMail.js`）
+- 管理员在工单详情「📤 一键发给供应商」：从 BOSS 配的售后邮箱（系统设置 → 售后邮箱）发到该国家的供应商售后邮箱，正文/主题必带 `Order #<供应商ID>`（供应商ID = 工单手填的 `supplier_order_id`，否则订单 `dropxl_order_id`），主题带 `[Ref AS<工单号>]`。附件 = 分销商建单附件 + 分销商沟通里发的附件。
+- **供应商邮箱只写不读**：存 settings `supplier_aftersales_emails`，任何接口都不返回地址（BOSS 自己也看不到），只返回已配置的国家；发送报错里的地址用 `maskSupplierEmails` 打码。
+- 收信：主进程每 3 分钟 fork 子进程用 IMAP 收（`as_imap_last_uid` 记进度，首次只收 14 天），只认已配置供应商邮箱发来的信；按 In-Reply-To/References → `[Ref AS<n>]` → `Order #<id>` 挂到工单，状态 pending，附件存 `aftersales_supplier_files`。对不上工单的只计数（`as_imap_last_run.unmatched`），不保存。
+- **审核前分销商看不到**：回信只在 `aftersales_supplier_mails`；管理员「审核通过」才插一条 `aftersales_messages`（is_admin=1）+ 把勾选的附件复制成 `aftersales_attachments`。`supplier_order_id` / `supplier_pending` 已加进分销商接口的 `forDistributor` 剔除列表。
