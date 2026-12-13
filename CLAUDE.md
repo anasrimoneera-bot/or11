@@ -96,3 +96,5 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - **供应商邮箱只写不读**：存 settings `supplier_aftersales_emails`，任何接口都不返回地址（BOSS 自己也看不到），只返回已配置的国家；发送报错里的地址用 `maskSupplierEmails` 打码。
 - 收信：主进程每 3 分钟 fork 子进程用 IMAP 收（`as_imap_last_uid` 记进度，首次只收 14 天），只认已配置供应商邮箱发来的信；按 In-Reply-To/References → `[Ref AS<n>]` → `Order #<id>` 挂到工单，状态 pending，附件存 `aftersales_supplier_files`。对不上工单的只计数（`as_imap_last_run.unmatched`），不保存。
 - **审核前分销商看不到**：回信只在 `aftersales_supplier_mails`；管理员「审核通过」才插一条 `aftersales_messages`（is_admin=1）+ 把勾选的附件复制成 `aftersales_attachments`。`supplier_order_id` / `supplier_pending` 已加进分销商接口的 `forDistributor` 剔除列表。
+- 供应商回信默认只显示**核心内容**（`body`）：认出供应商工单系统格式（`##- Please type your reply above this line -##`、`-----` 分隔、每段首行「姓名, Dec 13, 2026, 08:41 GMT+1」）就只取最新一段，去掉 logo、往来记录、页脚和 `[XXXXXX-XXXXX]` 工单号；认不出按普通邮件去引用。原文存 `full_body`，管理员可点「显示原文」。核心段里 `Attachment(s):` 列出的附件如果只是 HTML 里的下载链接，会下载下来存成附件。旧数据在模块加载时自动重算。
+

@@ -53,20 +53,7 @@ function findTicket(parsed) {
   return null;
 }
 
-// 去掉回信里引用的我们原邮件（里面有收发件人等信息），只留供应商新写的内容
-function stripQuoted(text) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-  const cut = lines.findIndex(l => (
-    /^\s*>/.test(l)
-    || /^\s*On .+wrote:\s*$/i.test(l)
-    || /^\s*(Am|Op|Le|Il|El|W dniu) .+(schrieb|schreef|a écrit|ha scritto|escribió|napisał).*:\s*$/i.test(l)
-    || /^\s*-{2,}\s*(Original Message|Ursprüngliche Nachricht|Oorspronkelijk bericht|Message d'origine|原始邮件)/i.test(l)
-    || /^\s*(From|Von|Van|De|Da|Od|发件人)\s*:/i.test(l)
-    || /^_{10,}\s*$/.test(l)
-  ));
-  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).join('\n').trim();
-  return kept || String(text || '').trim();
-}
+const stripQuoted = M.stripQuoted;
 
 function htmlToText(html) {
   return String(html || '')
@@ -84,19 +71,46 @@ function saveAttachment(a) {
   return name;
 }
 
-function storeReply(ticketId, parsed) {
-  const body = M.stripDropxl(stripQuoted(parsed.text || htmlToText(parsed.html)));
+// 供应商工单系统（Zendesk 一类）的回信只在正文里列出附件名、文件本身是 HTML 里的下载链接：
+// 按核心内容里列出的附件名，到 HTML 里找同名链接下载下来，当作正常附件
+async function downloadLinkedAttachments(parsed, core) {
+  const sec = core.match(/Attachment\(s\):\s*\n([\s\S]*?)(\n\s*\n|$)/i);
+  if (!sec || !parsed.html) return [];
+  const names = sec[1].split('\n').map(l => (l.match(/(.+?\.[A-Za-z0-9]{2,5})(\s|$)/) || [])[1]).filter(Boolean).map(n => n.trim());
+  const have = new Set((parsed.attachments || []).map(a => (a.filename || '').trim()));
+  const out = [];
+  const axios = require('axios');
+  for (const name of names) {
+    if (have.has(name)) continue;
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = parsed.html.match(new RegExp(`<a[^>]+href="(https?://[^"]+)"[^>]*>\\s*(?:<[^>]+>\\s*)*${esc}`, 'i'));
+    if (!m) continue;
+    try {
+      const r = await axios.get(m[1].replace(/&amp;/g, '&'), { responseType: 'arraybuffer', timeout: 30000, maxContentLength: MAX_FILE_BYTES, maxRedirects: 5 });
+      const content = Buffer.from(r.data);
+      out.push({ filename: name, content, size: content.length, contentType: String(r.headers['content-type'] || '').split(';')[0] || 'application/octet-stream' });
+    } catch (e) { console.error('[as-mail] 附件链接下载失败', name, e.message); }
+  }
+  return out;
+}
+
+async function storeReply(ticketId, parsed) {
+  const full = parsed.text || htmlToText(parsed.html);
+  const core = M.extractCore(full);
+  const body = M.stripDropxl(core);
+  const linked = await downloadLinkedAttachments(parsed, core);
   // 有的邮件客户端回信只带 In-Reply-To 不带 References，这时拿 In-Reply-To 接上线程
   const refs = [].concat(parsed.references || parsed.inReplyTo || []).join(' ');
   // 签名里的小 logo 这类内嵌图片不要；PDF / 正常图片附件都收
   const atts = (parsed.attachments || []).filter(a => a.content && a.size <= MAX_FILE_BYTES
-    && !(a.contentDisposition === 'inline' && a.related && a.size < 30 * 1024));
+    && !(a.contentDisposition === 'inline' && a.related && a.size < 30 * 1024)).concat(linked);
   db.transaction(() => {
     const mailId = db.prepare(`
-      INSERT INTO aftersales_supplier_mails (ticket_id, direction, message_id, subject, body, status, created_at, raw_subject, references_hdr)
-      VALUES (?, 'in', ?, ?, ?, 'pending', ?, ?, ?)
+      INSERT INTO aftersales_supplier_mails (ticket_id, direction, message_id, subject, body, status, created_at, raw_subject, references_hdr, full_body)
+      VALUES (?, 'in', ?, ?, ?, 'pending', ?, ?, ?, ?)
     `).run(ticketId, parsed.messageId, M.stripDropxl(parsed.subject || ''), body,
-      (parsed.date || new Date()).toISOString().replace('T', ' ').slice(0, 19), parsed.subject || '', refs).lastInsertRowid;
+      (parsed.date || new Date()).toISOString().replace('T', ' ').slice(0, 19), parsed.subject || '', refs,
+      M.stripDropxl(String(full || '').replace(/<img[^>]*>/gi, ''))).lastInsertRowid;
     const ins = db.prepare('INSERT INTO aftersales_supplier_files (mail_id, ticket_id, filename, original_name, mimetype, size) VALUES (?, ?, ?, ?, ?, ?)');
     for (const a of atts) {
       ins.run(mailId, ticketId, saveAttachment(a), M.stripDropxl(a.filename || '') || 'attachment', a.contentType || 'application/octet-stream', a.size);
@@ -146,7 +160,7 @@ async function run() {
         if (Q_EXISTS.get(parsed.messageId)) continue;
         const ticketId = findTicket(parsed);
         if (!ticketId) { result.unmatched++; continue; }
-        storeReply(ticketId, parsed);
+        await storeReply(ticketId, parsed);
         result.matched++;
       }
       setSetting('as_imap_last_uid', String(uids[uids.length - 1]));

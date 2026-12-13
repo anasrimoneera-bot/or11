@@ -573,6 +573,7 @@ function SupplierMail({ m, openFile, reload, onChanged }) {
   const [edit, setEdit] = useState(m.body || '');
   const [picked, setPicked] = useState(m.files.map(f => f.id));
   const [busy, setBusy] = useState(false);
+  const [showFull, setShowFull] = useState(false);
   const out = m.direction === 'out';
   const [label, color] = mailStatus[m.status] || [m.status, 'bg-gray-100'];
 
@@ -598,6 +599,14 @@ function SupplierMail({ m, openFile, reload, onChanged }) {
       {out || m.status !== 'pending'
         ? <div className="mt-1 whitespace-pre-wrap text-xs">{m.body}</div>
         : <textarea className="field w-full mt-1 text-xs" rows="6" value={edit} onChange={e => setEdit(e.target.value)} title="可先修改再转给分销商（去掉供应商签名、联系方式等）" />}
+      {!out && m.full_body && m.full_body.trim() !== (m.body || '').trim() && (
+        <div className="mt-1">
+          <button type="button" className="text-xs text-purple-700 hover:underline" onClick={() => setShowFull(v => !v)}>
+            {showFull ? '▲ 收起原文' : '▼ 显示原文（往来记录等上下文）'}
+          </button>
+          {showFull && <div className="mt-1 whitespace-pre-wrap text-xs text-gray-500 bg-gray-50 rounded p-2 max-h-60 overflow-y-auto">{m.full_body}</div>}
+        </div>
+      )}
       {m.files.map(f => (
         <div key={f.id} className="mt-1 flex items-center gap-1 text-xs">
           {!out && m.status === 'pending' && (

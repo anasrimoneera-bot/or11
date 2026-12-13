@@ -130,6 +130,43 @@ function stripDropxl(text) {
     .trim();
 }
 
+// 去掉回信里引用的我们原邮件（里面有收发件人等信息），只留供应商新写的内容
+function stripQuoted(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const cut = lines.findIndex(l => (
+    /^\s*>/.test(l)
+    || /^\s*On .+wrote:\s*$/i.test(l)
+    || /^\s*(Am|Op|Le|Il|El|W dniu) .+(schrieb|schreef|a écrit|ha scritto|escribió|napisał).*:\s*$/i.test(l)
+    || /^\s*-{2,}\s*(Original Message|Ursprüngliche Nachricht|Oorspronkelijk bericht|Message d'origine|原始邮件)/i.test(l)
+    || /^\s*(From|Von|Van|De|Da|Od|发件人)\s*:/i.test(l)
+    || /^_{10,}\s*$/.test(l)
+  ));
+  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).join('\n').trim();
+  return kept || String(text || '').trim();
+}
+
+// 供应商回信默认只显示「核心内容」= 供应商最新写的那一段，其余上下文（往来记录、logo、页脚、工单号）收起。
+// 供应商工单系统（Zendesk 一类）的格式：「##- Please type your reply above this line -##」+ logo，
+// 然后每条回复用一行 ----- 隔开、开头一行「姓名, Dec 13, 2026, 08:41 GMT+1」，最新的在最前。
+// 认出这种格式就取最新一条（去掉姓名时间行，保留它的 Attachment(s) 附件列表）；认不出就按普通邮件去掉引用。
+const ZD_HEADER = /^[^\n,]{1,60},\s+.{0,40}\b\d{4}\b.{0,10}\d{1,2}:\d{2}.{0,20}$/;
+function extractCore(text) {
+  let s = String(text || '').replace(/\r\n/g, '\n')
+    .replace(/^.*##-.*above this line.*-##.*$/gim, '')
+    .replace(/<img[^>]*>/gi, '');
+  let core = null;
+  for (const b of s.split(/\n[ \t]*-{10,}[ \t]*(?=\n)/)) {
+    const lines = b.replace(/^\s*\n/, '').split('\n');
+    if (ZD_HEADER.test((lines[0] || '').trim())) { core = lines.slice(1).join('\n'); break; }
+  }
+  if (core === null) core = stripQuoted(s);
+  return core
+    .replace(/^\s*This email is a service from.*$/gim, '')
+    .replace(/^\s*\[[A-Z0-9]{4,10}-[A-Z0-9]{4,10}\]\s*$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 // ---------- 发 ----------
 const Q_TICKET = db.prepare(`
   SELECT t.*, po.dropxl_order_id AS po_supplier_id
@@ -278,7 +315,7 @@ async function sendToSupplier(ticketId, { body, attachmentIds, supplierOrderId, 
 // ---------- 审核供应商回信 ----------
 function mailsForTicket(ticketId) {
   const mails = db.prepare(`
-    SELECT id, direction, subject, body, status, author, reviewed_at, created_at
+    SELECT id, direction, subject, body, full_body, status, author, reviewed_at, created_at
     FROM aftersales_supplier_mails WHERE ticket_id = ? ORDER BY created_at ASC, id ASC
   `).all(ticketId);
   const files = db.prepare('SELECT id, mail_id, original_name, mimetype, size FROM aftersales_supplier_files WHERE ticket_id = ?').all(ticketId);
@@ -359,8 +396,15 @@ function startPoller() {
   timer.unref?.();
 }
 
+// 旧版收进来的回信（存的是整封）：原文挪到 full_body，正文重算成核心内容
+try {
+  const old = db.prepare("SELECT id, body FROM aftersales_supplier_mails WHERE direction = 'in' AND full_body IS NULL").all();
+  const up = db.prepare('UPDATE aftersales_supplier_mails SET full_body = ?, body = ? WHERE id = ?');
+  db.transaction(() => { for (const r of old) up.run(r.body || '', stripDropxl(extractCore(r.body)), r.id); })();
+} catch (e) { console.error('[as-mail] 旧回信整理失败', e.message); }
+
 module.exports = {
   COUNTRIES, getConfig, publicConfig, saveConfig, saveSupplierEmails, supplierSenderMap,
   canSend, canReceive, preview, sendToSupplier, mailsForTicket, approveReply, rejectReply,
-  refreshPending, fetchNow, stripDropxl, startPoller, maskSupplierEmails, UPLOAD_DIR,
+  refreshPending, fetchNow, stripDropxl, stripQuoted, extractCore, startPoller, maskSupplierEmails, UPLOAD_DIR,
 };
