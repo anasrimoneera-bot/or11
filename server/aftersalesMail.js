@@ -118,12 +118,14 @@ function maskSupplierEmails(text) {
   return s;
 }
 
-// 供应商回信里去掉「B2B dropXL」「dropXL」字样（含带 dropxl 的网址/邮箱整段），分销商看不到供应商品牌
+// 供应商回信里去掉供应商品牌：「B2B dropXL」「dropXL」「vidaXL」字样，
+// 以及带 dropxl / vidaxl 的网址、邮箱整段（如 vidaXL 零件清单 documents.vidaxl.com/?token=…、图片上传链接）
 function stripDropxl(text) {
   return String(text || '')
-    .replace(/\S*dropxl\S*\.(com|nl|de|eu)\S*/gi, '')
+    .replace(/\S*(dropxl|vidaxl)\S*\.[a-z]{2,4}\b\S*/gi, '')
     .replace(/\bB2B[\s-]*drop[\s-]*xl\b/gi, '')
     .replace(/drop[\s-]*xl/gi, '')
+    .replace(/vida[\s-]*xl/gi, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ +([,.:;!?)）])/g, '$1')
     .replace(/^[ \t]+|[ \t]+$/gm, '')
@@ -400,7 +402,17 @@ function startPoller() {
 try {
   const old = db.prepare("SELECT id, body FROM aftersales_supplier_mails WHERE direction = 'in' AND full_body IS NULL").all();
   const up = db.prepare('UPDATE aftersales_supplier_mails SET full_body = ?, body = ? WHERE id = ?');
-  db.transaction(() => { for (const r of old) up.run(r.body || '', stripDropxl(extractCore(r.body)), r.id); })();
+  db.transaction(() => { for (const r of old) up.run(stripDropxl(r.body || ''), stripDropxl(extractCore(r.body)), r.id); })();
+  // 还带 vidaXL / dropXL 字样的旧回信（含附件名）再过一遍
+  const dirty = db.prepare(`SELECT id, subject, body, full_body FROM aftersales_supplier_mails WHERE direction = 'in'
+    AND (body LIKE '%vidaxl%' OR full_body LIKE '%vidaxl%' OR subject LIKE '%vidaxl%' OR body LIKE '%dropxl%' OR full_body LIKE '%dropxl%' OR subject LIKE '%dropxl%')`).all();
+  const up2 = db.prepare('UPDATE aftersales_supplier_mails SET subject = ?, body = ?, full_body = ? WHERE id = ?');
+  const files = db.prepare("SELECT id, original_name FROM aftersales_supplier_files WHERE original_name LIKE '%vidaxl%' OR original_name LIKE '%dropxl%'").all();
+  const upf = db.prepare('UPDATE aftersales_supplier_files SET original_name = ? WHERE id = ?');
+  db.transaction(() => {
+    for (const r of dirty) up2.run(stripDropxl(r.subject), stripDropxl(r.body), stripDropxl(r.full_body), r.id);
+    for (const f of files) upf.run(stripDropxl(f.original_name) || 'attachment', f.id);
+  })();
 } catch (e) { console.error('[as-mail] 旧回信整理失败', e.message); }
 
 module.exports = {
