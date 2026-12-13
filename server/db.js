@@ -580,6 +580,9 @@ CREATE TABLE IF NOT EXISTS aftersales_supplier_files (
 );
 CREATE INDEX IF NOT EXISTS idx_as_supplier_files_mail ON aftersales_supplier_files(mail_id);
 `);
+// 供应商回信的原始主题 / References 头（不给前端看）：一键发信时用它们回复到供应商最新那封信的同一线程
+ensureColumn('aftersales_supplier_mails', 'raw_subject', 'TEXT');
+ensureColumn('aftersales_supplier_mails', 'references_hdr', 'TEXT');
 
 // 确认采购（转入待发货）的时间：订单列表据此给 12 小时内新确认的订单显示「新」标识
 ensureColumn('purchase_orders', 'confirmed_at', 'TEXT');

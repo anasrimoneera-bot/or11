@@ -85,19 +85,21 @@ function saveAttachment(a) {
 }
 
 function storeReply(ticketId, parsed) {
-  const body = stripQuoted(parsed.text || htmlToText(parsed.html));
+  const body = M.stripDropxl(stripQuoted(parsed.text || htmlToText(parsed.html)));
+  // 有的邮件客户端回信只带 In-Reply-To 不带 References，这时拿 In-Reply-To 接上线程
+  const refs = [].concat(parsed.references || parsed.inReplyTo || []).join(' ');
   // 签名里的小 logo 这类内嵌图片不要；PDF / 正常图片附件都收
   const atts = (parsed.attachments || []).filter(a => a.content && a.size <= MAX_FILE_BYTES
     && !(a.contentDisposition === 'inline' && a.related && a.size < 30 * 1024));
   db.transaction(() => {
     const mailId = db.prepare(`
-      INSERT INTO aftersales_supplier_mails (ticket_id, direction, message_id, subject, body, status, created_at)
-      VALUES (?, 'in', ?, ?, ?, 'pending', ?)
-    `).run(ticketId, parsed.messageId, parsed.subject || '', body,
-      (parsed.date || new Date()).toISOString().replace('T', ' ').slice(0, 19)).lastInsertRowid;
+      INSERT INTO aftersales_supplier_mails (ticket_id, direction, message_id, subject, body, status, created_at, raw_subject, references_hdr)
+      VALUES (?, 'in', ?, ?, ?, 'pending', ?, ?, ?)
+    `).run(ticketId, parsed.messageId, M.stripDropxl(parsed.subject || ''), body,
+      (parsed.date || new Date()).toISOString().replace('T', ' ').slice(0, 19), parsed.subject || '', refs).lastInsertRowid;
     const ins = db.prepare('INSERT INTO aftersales_supplier_files (mail_id, ticket_id, filename, original_name, mimetype, size) VALUES (?, ?, ?, ?, ?, ?)');
     for (const a of atts) {
-      ins.run(mailId, ticketId, saveAttachment(a), a.filename || 'attachment', a.contentType || 'application/octet-stream', a.size);
+      ins.run(mailId, ticketId, saveAttachment(a), M.stripDropxl(a.filename || '') || 'attachment', a.contentType || 'application/octet-stream', a.size);
     }
     db.prepare('UPDATE aftersales_tickets SET admin_unread = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(ticketId);
     M.refreshPending(ticketId);

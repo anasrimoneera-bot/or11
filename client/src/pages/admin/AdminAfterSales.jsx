@@ -464,12 +464,12 @@ function SupplierMailPanel({ t, reload, onChanged }) {
       setCompose({ ...data, picked: data.attachments.map(a => a.id) });
     } catch (e) { alert(e.response?.data?.error || '打开失败'); }
   };
-  // 供应商ID 改了以后重新生成默认正文
+  // 供应商ID 改了以后重新生成默认正文（主题以发送时服务端为准）
   const regen = (sid) => {
     const tag = `Order #${sid}`;
     setCompose(c => ({
       ...c, supplier_order_id: sid,
-      subject: sid ? `After-sales request - ${tag} [Ref AS${t.id}]` : '',
+      subject: sid ? (c.reply_to ? c.subject : `After-sales request - ${tag} [Ref AS${t.id}]`) : '',
       body: c.body ? c.body.replace(/Order #[^\s"]*/g, tag) : c.body,
     }));
   };
@@ -481,7 +481,7 @@ function SupplierMailPanel({ t, reload, onChanged }) {
       const { data } = await api.post(`/admin/aftersales/${t.id}/supplier-mail`, {
         body: compose.body, attachment_ids: compose.picked, supplier_order_id: compose.supplier_order_id.trim(),
       });
-      alert(`✓ 已发送（Order #${data.supplier_order_id}，附件 ${data.attachments} 个）`);
+      alert(`✓ 已${data.replied ? '回复供应商最新来信' : '发送'}（Order #${data.supplier_order_id}，附件 ${data.attachments} 个）`);
       setCompose(null); reload(); onChanged();
     } catch (e) { alert(e.response?.data?.error || '发送失败'); }
     finally { setSending(false); }
@@ -525,6 +525,11 @@ function SupplierMailPanel({ t, reload, onChanged }) {
               <div>
                 <label className="text-xs text-gray-500 block mb-0.5">供应商ID *（邮件里写成 Order #供应商ID）</label>
                 <input className="field w-full font-mono" value={compose.supplier_order_id || ''} onChange={e => regen(e.target.value.trim())} placeholder="订单没有供应商ID时手动填写" />
+              </div>
+              <div className={`text-xs rounded p-2 ${compose.reply_to ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-gray-50 text-gray-600'}`}>
+                {compose.reply_to
+                  ? `↩ 将回复供应商最新来信（${compose.reply_to.created_at}），和它在同一个邮件线程里`
+                  : '供应商还没回过信，将发一封新邮件'}
               </div>
               <div>
                 <label className="text-xs text-gray-500 block mb-0.5">主题</label>

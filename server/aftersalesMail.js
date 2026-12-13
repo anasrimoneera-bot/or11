@@ -118,6 +118,18 @@ function maskSupplierEmails(text) {
   return s;
 }
 
+// 供应商回信里去掉「B2B dropXL」「dropXL」字样（含带 dropxl 的网址/邮箱整段），分销商看不到供应商品牌
+function stripDropxl(text) {
+  return String(text || '')
+    .replace(/\S*dropxl\S*\.(com|nl|de|eu)\S*/gi, '')
+    .replace(/\bB2B[\s-]*drop[\s-]*xl\b/gi, '')
+    .replace(/drop[\s-]*xl/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([,.:;!?)）])/g, '$1')
+    .replace(/^[ \t]+|[ \t]+$/gm, '')
+    .trim();
+}
+
 // ---------- 发 ----------
 const Q_TICKET = db.prepare(`
   SELECT t.*, po.dropxl_order_id AS po_supplier_id
@@ -161,18 +173,36 @@ function defaultBody(t, sid) {
   return lines.join('\n');
 }
 
+// 供应商最新一封回信：一键发信时回复到它的线程（不另起新邮件）
+const Q_LATEST_REPLY = db.prepare(`
+  SELECT id, message_id, raw_subject, subject, references_hdr, created_at
+  FROM aftersales_supplier_mails WHERE ticket_id = ? AND direction = 'in'
+  ORDER BY created_at DESC, id DESC LIMIT 1
+`);
+function replySubject(t, sid, latest) {
+  const base = `After-sales request - ${orderTag(sid)} [Ref AS${t.id}]`;
+  if (!latest) return base;
+  let subj = String(latest.raw_subject || latest.subject || '').trim() || base;
+  // 供应商只认 Order #供应商ID，回复时也保证主题里有
+  if (!subj.includes(orderTag(sid))) subj = `${subj} ${orderTag(sid)}`;
+  if (!/\[Ref:?\s*AS\d+\]/i.test(subj)) subj = `${subj} [Ref AS${t.id}]`;
+  return /^(re|aw|antw|r|sv)\s*:/i.test(subj) ? subj : `Re: ${subj}`;
+}
+
 // 一键发送前的预览（管理员可改正文、勾选附件、补供应商ID）
 function preview(ticketId) {
   const t = Q_TICKET.get(ticketId);
   if (!t) throw Object.assign(new Error('工单不存在'), { status: 404 });
   const sid = supplierIdOf(t);
+  const latest = Q_LATEST_REPLY.get(t.id);
   const problems = [];
   if (!canSend()) problems.push('BOSS 还没在「系统设置 → 售后邮箱」配置发件邮箱');
   if (!supplierEmailFor(t.country)) problems.push(`BOSS 还没配置「${t.country || '该国家'}」的供应商售后邮箱`);
   return {
     country: t.country,
     supplier_order_id: sid,
-    subject: sid ? `After-sales request - ${orderTag(sid)} [Ref AS${t.id}]` : '',
+    subject: sid ? replySubject(t, sid, latest) : '',
+    reply_to: latest ? { id: latest.id, created_at: latest.created_at, subject: latest.subject } : null,
     body: sid ? defaultBody(t, sid) : '',
     attachments: distributorAttachments(t.id).map(({ filename, ...a }) => a),
     problems,
@@ -198,7 +228,14 @@ async function sendToSupplier(ticketId, { body, attachmentIds, supplierOrderId, 
   let text = String(body || '').trim() || defaultBody(t, sid);
   // 供应商只认 Order #<供应商ID>，正文里没有就补到最前面
   if (!text.includes(orderTag(sid))) text = `${orderTag(sid)}\n\n${text}`;
-  const subject = `After-sales request - ${orderTag(sid)} [Ref AS${t.id}]`;
+  // 供应商回过信 → 回复他最新那封（In-Reply-To / References 指向它），不另起新邮件
+  const latest = Q_LATEST_REPLY.get(t.id);
+  const subject = replySubject(t, sid, latest);
+  const threadHeaders = {};
+  if (latest?.message_id) {
+    threadHeaders.inReplyTo = latest.message_id;
+    threadHeaders.references = [...String(latest.references_hdr || '').split(/\s+/).filter(Boolean), latest.message_id];
+  }
 
   const allowed = new Map(distributorAttachments(t.id).map(a => [a.id, a]));
   const ids = Array.isArray(attachmentIds) ? attachmentIds.map(Number) : [...allowed.keys()];
@@ -221,7 +258,7 @@ async function sendToSupplier(ticketId, { body, attachmentIds, supplierOrderId, 
     connectionTimeout: 20000, greetingTimeout: 20000,
   });
   try {
-    await transporter.sendMail({ from: c.address, to, subject, text, attachments, messageId });
+    await transporter.sendMail({ from: c.address, to, subject, text, attachments, messageId, ...threadHeaders });
   } catch (e) {
     throw Object.assign(new Error('发送失败：' + maskSupplierEmails(e.message || e)), { status: 502 });
   } finally {
@@ -235,7 +272,7 @@ async function sendToSupplier(ticketId, { body, attachmentIds, supplierOrderId, 
     `).run(t.id, messageId, subject, text + (attachments.length ? `\n\n[附件 ${attachments.length} 个：${attachments.map(a => a.filename).join('、')}]` : ''), admin || '');
     db.prepare("UPDATE aftersales_tickets SET status = CASE WHEN status = 'pending' THEN 'processing' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(t.id);
   })();
-  return { supplier_order_id: sid, attachments: attachments.length };
+  return { supplier_order_id: sid, attachments: attachments.length, replied: !!latest };
 }
 
 // ---------- 审核供应商回信 ----------
@@ -265,7 +302,7 @@ function approveReply(mailId, { content, fileIds, admin }) {
   const files = db.prepare('SELECT * FROM aftersales_supplier_files WHERE mail_id = ?').all(m.id);
   const ids = Array.isArray(fileIds) ? new Set(fileIds.map(Number)) : new Set(files.map(f => f.id));
   const chosen = files.filter(f => ids.has(f.id));
-  const text = content === undefined ? m.body : String(content);
+  const text = stripDropxl(content === undefined ? m.body : String(content));
   if (!text.trim() && !chosen.length) throw Object.assign(new Error('内容和附件不能都为空'), { status: 400 });
   return db.transaction(() => {
     const msgId = db.prepare('INSERT INTO aftersales_messages (ticket_id, author, is_admin, content) VALUES (?, ?, 1, ?)')
@@ -325,5 +362,5 @@ function startPoller() {
 module.exports = {
   COUNTRIES, getConfig, publicConfig, saveConfig, saveSupplierEmails, supplierSenderMap,
   canSend, canReceive, preview, sendToSupplier, mailsForTicket, approveReply, rejectReply,
-  refreshPending, fetchNow, startPoller, maskSupplierEmails, UPLOAD_DIR,
+  refreshPending, fetchNow, stripDropxl, startPoller, maskSupplierEmails, UPLOAD_DIR,
 };
