@@ -150,7 +150,9 @@ router.get('/:country', authOrTicket('inv-feed', (req, p) => {
     }
   });
 
-  worker.send({ type: 'start', country, filePath: tmpFile });
+  // 下载人自己的加价（没开 = 0）在主进程查好传给子进程，叠加在国家加价上
+  const { userMarkupPct } = require('../userMarkup');
+  worker.send({ type: 'start', country, filePath: tmpFile, userPct: userMarkupPct(req.user?.id) });
 });
 
 module.exports = router;

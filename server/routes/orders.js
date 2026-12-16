@@ -120,8 +120,10 @@ router.post('/', authRequired, async (req, res) => {
     realUsd += (Number(p?.b2b_price) || 0) * vf * (Number(i.quantity) || 1);
   }
   // 读取订单国家的加价百分比（与批量导入一致），自动计算用户可见的"显示采购价"
+  // 再叠加该用户自己的加价（没开 = 0）；订单上记合成后的加价%
   const m = db.prepare('SELECT markup_pct FROM country_markup WHERE country = ?').get(country);
-  const markupPct = Number(m?.markup_pct) || 0;
+  const { userMarkupPct, combinedMarkupPct } = require('../userMarkup');
+  const markupPct = combinedMarkupPct(Number(m?.markup_pct) || 0, userMarkupPct(req.user.id));
   const displayUsd = realUsd * (1 + markupPct / 100);
   const displayCny = displayUsd * Number(exchange_rate);
 

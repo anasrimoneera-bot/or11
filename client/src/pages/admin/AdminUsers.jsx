@@ -22,10 +22,19 @@ export default function AdminUsers() {
   const [balanceUser, setBalanceUser] = useState(null);
   const [editUser, setEditUser] = useState(null);
   const [expiryUser, setExpiryUser] = useState(null);
+  const [markupUser, setMarkupUser] = useState(null);
 
   const load = () => api.get('/admin/users').then(r => setUsers(r.data));
   useEffect(() => { load(); api.get('/auth/me').then(r => setMe(r.data)); }, []);
   const isOwner = !!me?.is_owner;
+  // 用户加价开关（管理员可操作）；加价% 只有 BOSS 能设
+  const toggleMarkup = async (u) => {
+    try { await api.put(`/admin/users/${u.id}/markup-enabled`, { enabled: !u.user_markup_enabled }); load(); }
+    catch (e) { alert(e.response?.data?.error || '操作失败'); }
+  };
+  const markupCell = (u) => (
+    <UserMarkupCell u={u} isOwner={isOwner} onToggle={() => toggleMarkup(u)} onEdit={() => setMarkupUser(u)} />
+  );
 
   return (
     <div className="space-y-4">
@@ -53,6 +62,7 @@ export default function AdminUsers() {
               <span>等级：{u.member_level}</span>
               <span>SKU：{u.sku_limit}</span>
               <span className={expiryInfo(u.expires_at).cls}>有效期：{expiryInfo(u.expires_at).text}</span>
+              <span className="inline-flex items-center gap-1">用户加价：{markupCell(u)}</span>
               <span className="text-gray-400">{(u.created_at || '').slice(0, 10)}</span>
             </div>
             <div className="flex gap-3 text-xs">
@@ -83,6 +93,7 @@ export default function AdminUsers() {
               <th className="px-3 py-2 text-right">SKU限制</th>
               <th className="px-3 py-2 text-right">余额</th>
               <th className="px-3 py-2 text-left">账户有效期</th>
+              <th className="px-3 py-2 text-left">用户加价</th>
               <th className="px-3 py-2 text-left">注册时间</th>
               <th className="px-3 py-2"></th>
             </tr>
@@ -101,6 +112,7 @@ export default function AdminUsers() {
                   {fxLine(u) && <div className="text-xs text-gray-500 whitespace-nowrap">{fxLine(u)}</div>}
                 </td>
                 <td className={`px-3 py-2 text-xs whitespace-nowrap ${expiryInfo(u.expires_at).cls}`}>{expiryInfo(u.expires_at).text}</td>
+                <td className="px-3 py-2 text-xs whitespace-nowrap">{markupCell(u)}</td>
                 <td className="px-3 py-2 text-xs">{u.created_at}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   {isOwner && <button onClick={() => setBalanceUser(u)} className="text-blue-600 text-xs mr-2 hover:underline">充值/扣款</button>}
@@ -123,7 +135,7 @@ export default function AdminUsers() {
                 </td>
               </tr>
             ))}
-            {users.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-gray-400">暂无用户</td></tr>}
+            {users.length === 0 && <tr><td colSpan={11} className="p-6 text-center text-gray-400">暂无用户</td></tr>}
           </tbody>
         </table>
       </div>
@@ -132,6 +144,7 @@ export default function AdminUsers() {
       {balanceUser && <BalanceModal user={balanceUser} onClose={() => setBalanceUser(null)} onDone={() => { setBalanceUser(null); load(); }} />}
       {editUser && <EditModal user={editUser} onClose={() => setEditUser(null)} onDone={() => { setEditUser(null); load(); }} />}
       {expiryUser && <ExpiryModal user={expiryUser} onClose={() => setExpiryUser(null)} onDone={() => { setExpiryUser(null); load(); }} />}
+      {markupUser && <MarkupModal user={markupUser} onClose={() => setMarkupUser(null)} onDone={() => { setMarkupUser(null); load(); }} />}
     </div>
   );
 }
@@ -204,6 +217,55 @@ function BalanceModal({ user, onClose, onDone }) {
       <div className="flex justify-end gap-2">
         <button className="btn btn-ghost" onClick={onClose}>取消</button>
         <button className="btn btn-primary" onClick={submit}>提交</button>
+      </div>
+    </Modal>
+  );
+}
+
+// 用户加价列：开关（管理员可点）+ 加价%（BOSS / 有成本权限的管理员可见数值，BOSS 可设置）
+function UserMarkupCell({ u, isOwner, onToggle, onEdit }) {
+  const pctText = !u.user_markup_set ? '未设置' : (u.user_markup_pct != null ? `${u.user_markup_pct}%` : '已设置');
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        title={u.user_markup_enabled ? '点击关闭：按普通国家价格' : '点击开启：在国家价格上再加该用户的加价%'}
+        className={`px-2 py-0.5 rounded-full border text-xs ${u.user_markup_enabled ? 'bg-green-50 text-green-700 border-green-300' : 'bg-gray-50 text-gray-500 border-gray-300'}`}
+      >{u.user_markup_enabled ? '已开启' : '已关闭'}</button>
+      <span className={u.user_markup_set ? 'text-gray-700' : 'text-gray-400'}>{pctText}</span>
+      {isOwner && <button type="button" onClick={onEdit} className="text-indigo-600 hover:underline">设置</button>}
+    </span>
+  );
+}
+
+// 设置用户加价%（仅 BOSS）：叠加在国家加价之上；分销商任何界面都看不到这个数
+function MarkupModal({ user, onClose, onDone }) {
+  const [pct, setPct] = useState(user.user_markup_pct != null ? String(user.user_markup_pct) : '');
+  const save = async (value) => {
+    if (value !== null && (value === '' || !(Number(value) >= 0))) return alert('请输入有效的加价%');
+    try {
+      await api.put(`/admin/users/${user.id}/markup`, { pct: value === null ? null : Number(value) });
+      onDone();
+    } catch (e) { alert(e.response?.data?.error || '保存失败'); }
+  };
+  const p = Number(pct);
+  return (
+    <Modal title={`用户加价% - ${user.username}`} onClose={onClose}>
+      <div className="bg-blue-50 rounded p-3 mb-3 text-sm space-y-1">
+        <div>该用户价格 = 原价 × (1+增值税%) × (1+国家加价%) × <b>(1+用户加价%)</b></div>
+        <div>开关：<b className={user.user_markup_enabled ? 'text-green-700' : 'text-gray-500'}>{user.user_markup_enabled ? '已开启' : '已关闭'}</b>（管理员可在列表里开关；关闭时按普通国家价）</div>
+        <div className="text-xs text-gray-500">只影响之后的报价和新订单，已下的订单不变。分销商看不到这个百分比。</div>
+      </div>
+      <label className="text-sm">用户加价%</label>
+      <input className="field mb-2" type="number" min="0" step="0.01" value={pct} onChange={e => setPct(e.target.value)} placeholder="例：5" autoFocus />
+      {pct !== '' && p >= 0 && <div className="text-xs text-gray-600 mb-2">例：国家价 100 → 该用户 {(100 * (1 + p / 100)).toFixed(2)}</div>}
+      <div className="flex justify-between gap-2 mt-4">
+        <button className="btn btn-ghost border text-sm" onClick={() => save(null)}>清除（不设）</button>
+        <div className="flex gap-2">
+          <button className="btn btn-ghost" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" onClick={() => save(pct)}>保存</button>
+        </div>
       </div>
     </Modal>
   );

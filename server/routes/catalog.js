@@ -8,8 +8,9 @@ const { buildScope, Q_HAS_MASTER } = require('../catalogScope');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
-// 价格只返回加价后的采购价（原价 × (1+增值税%) × (1+加价%)），绝不返回 B2B 原价、加价%、增值税率。
+// 价格只返回加价后的采购价（原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)），绝不返回 B2B 原价、加价%、增值税率。
 const { shelfOwner } = require('../shelfOwner');
+const { userMarkupFactor } = require('../userMarkup');
 const router = express.Router();
 router.use(authRequired);
 
@@ -27,7 +28,8 @@ const Q_MARKUP = db.prepare('SELECT markup_pct FROM country_markup WHERE country
 const Q_ZH = db.prepare('SELECT category, zh FROM category_zh WHERE country = ?');
 const zhOverrides = (country) => new Map(Q_ZH.all(country).map(r => [r.category, r.zh]));
 const Q_STATS = db.prepare('SELECT category, total, in_stock FROM product_category_stats WHERE country = ? ORDER BY total DESC');
-const priceFactor = (country) => vatFactor(country) * (1 + (Number(Q_MARKUP.get(country)?.markup_pct) || 0) / 100);
+// 再乘当前登录用户自己的加价（BOSS 设、管理员开关；没开 = 1），分销商只看到最终价
+const priceFactor = (country, userId) => vatFactor(country) * (1 + (Number(Q_MARKUP.get(country)?.markup_pct) || 0) / 100) * userMarkupFactor(userId);
 const toPrice = (b2b, factor) => Math.round((Number(b2b) || 0) * factor * 100) / 100;
 
 // 第一级分类（含未分类 ''）的行加起来就是全部商品数；更深层级的行是它们的子集
@@ -81,7 +83,7 @@ router.get('/item', (req, res) => {
     description: brandText(r.description),
     images,
     stock: r.stock,
-    price: toPrice(r.b2b_price, priceFactor(country)),
+    price: toPrice(r.b2b_price, priceFactor(country, req.user.id)),
   });
 });
 
@@ -130,7 +132,7 @@ router.get('/', (req, res) => {
       .all(owner, store, country, ...rows.map(r => r.code)).map(r => r.code));
   }
 
-  const factor = priceFactor(country);
+  const factor = priceFactor(country, req.user.id);
   res.json({
     country,
     total,

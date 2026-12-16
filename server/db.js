@@ -314,6 +314,15 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   if (!cols.has('expires_at')) db.exec("ALTER TABLE users ADD COLUMN expires_at TEXT");
 })();
 
+// 用户单独加价（在国家加价之上再乘一层）：user_markup_pct 只有 BOSS 能设（NULL = 没设），
+// user_markup_enabled 管理员可开关。绝不返回给分销商（见 server/userMarkup.js）。
+// 旧的 users.markup_pct 列（DEFAULT 30）从未被用过，这里不复用它，免得老用户凭空多出 30%。
+(function ensureUserMarkupColumns() {
+  const cols = new Set(db.prepare("PRAGMA table_info(users)").all().map(c => c.name));
+  if (!cols.has('user_markup_pct')) db.exec("ALTER TABLE users ADD COLUMN user_markup_pct REAL");
+  if (!cols.has('user_markup_enabled')) db.exec("ALTER TABLE users ADD COLUMN user_markup_enabled INTEGER DEFAULT 0");
+})();
+
 // 订单明细的亚马逊 ASIN（订单报告 / 模板里的 asin 列），订单页可直接打开对应站点的商品详情
 (function ensureItemAsinColumn() {
   const cols = new Set(db.prepare("PRAGMA table_info(purchase_order_items)").all().map(c => c.name));

@@ -98,3 +98,10 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - **审核前分销商看不到**：回信只在 `aftersales_supplier_mails`；管理员「审核通过」才插一条 `aftersales_messages`（is_admin=1）+ 把勾选的附件复制成 `aftersales_attachments`。`supplier_order_id` / `supplier_pending` 已加进分销商接口的 `forDistributor` 剔除列表。
 - 供应商回信默认只显示**核心内容**（`body`）：认出供应商工单系统格式（`##- Please type your reply above this line -##`、`-----` 分隔、每段首行「姓名, Dec 13, 2026, 08:41 GMT+1」）就只取最新一段，去掉 logo、往来记录、页脚和 `[XXXXXX-XXXXX]` 工单号；认不出按普通邮件去引用。原文存 `full_body`，管理员可点「显示原文」。核心段里 `Attachment(s):` 列出的附件如果只是 HTML 里的下载链接，会下载下来存成附件。旧数据在模块加载时自动重算。
 
+
+### 用户单独加价（`server/userMarkup.js`）
+- 分销商价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)。`users.user_markup_pct`（NULL = 没设）只有 BOSS 能设（`PUT /api/admin/users/:id/markup`，ownerRequired）；`users.user_markup_enabled` 管理员可开关（`PUT /api/admin/users/:id/markup-enabled`），没设 % 不能开，清除 % 会顺带关掉。旧的 `users.markup_pct`（DEFAULT 30）从没用过，不要复用。
+- 生效位置：产品展示价格（catalog）、单个下单（orders）、批量导入预览 + 提交（batchOrders）、分销商下载的库存价格表（inventory → 子进程收 `userPct`）。按**当前登录用户**算（代我选品也按看的人自己）。
+- 订单 `markup_pct` 存合成值 `(1+国家)(1+用户)-1`，管理员确认 / 改价按它重算。已下的订单不受之后改动影响。
+- 分销商任何接口都不返回用户加价%；`/api/admin/users` 里只有 BOSS 和有 `cost_view` 的管理员拿得到数值，其他管理员只看到 `user_markup_set`（设没设）和开关。
+- 不包含：管理员手工新增订单（加价% 手填）、AI 工具服务端自己生成的库存价格表（按国家，不分 ERP 用户）。

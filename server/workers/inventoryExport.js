@@ -12,7 +12,7 @@ const ExcelJS = require('exceljs');
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'erp.db');
 
 async function run(msg) {
-  const { country, filePath } = msg;
+  const { country, filePath, userPct } = msg;
   const send = (m) => { if (process.send) process.send(m); };
   let db;
   try {
@@ -22,7 +22,9 @@ async function run(msg) {
     const markupRow = db.prepare('SELECT markup_pct FROM country_markup WHERE country = ?').get(country);
     // 设了增值税的国家：原价 × (1+增值税%) × (1+加价%)
     const vatRow = db.prepare('SELECT vat_pct FROM country_vat WHERE country = ?').get(country);
-    const factor = (1 + (Number(vatRow?.vat_pct) || 0) / 100) * (1 + (Number(markupRow?.markup_pct) || 0) / 100);
+    // 再乘下载人自己的加价（userPct，没开 = 0）
+    const factor = (1 + (Number(vatRow?.vat_pct) || 0) / 100) * (1 + (Number(markupRow?.markup_pct) || 0) / 100)
+      * (1 + (Number(userPct) || 0) / 100);
 
     // 是否上传了总表：决定是否按总表 SKU 白名单过滤。
     // 注意：必须用 JOIN / 字面量国家做点查，不能写成

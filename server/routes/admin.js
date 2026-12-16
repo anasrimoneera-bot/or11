@@ -58,6 +58,7 @@ router.get('/users', (req, res) => {
   const rows = db.prepare(`
     SELECT u.id, u.username, u.display_name, u.email, u.phone, u.company, u.role,
            u.member_level, u.member_days, u.sku_limit, u.expires_at, u.created_at, u.is_admin,
+           u.user_markup_pct, u.user_markup_enabled,
            IFNULL(b.balance, 0) AS balance
     FROM users u
     LEFT JOIN user_balance b ON b.user_id = u.id
@@ -70,7 +71,14 @@ router.get('/users', (req, res) => {
     if (!fx.has(r.user_id)) fx.set(r.user_id, {});
     fx.get(r.user_id)[r.currency] = r.balance;
   }
-  for (const r of rows) r.fx_balances = { USD: 0, GBP: 0, EUR: 0, ...(fx.get(r.id) || {}) };
+  // 用户加价%：BOSS 及有 cost_view 的管理员看得到数值；其它管理员只知道设没设（开关仍可操作）
+  const seeMarkup = canViewCost(req.user);
+  for (const r of rows) {
+    r.fx_balances = { USD: 0, GBP: 0, EUR: 0, ...(fx.get(r.id) || {}) };
+    r.user_markup_set = r.user_markup_pct != null;
+    r.user_markup_enabled = !!r.user_markup_enabled;
+    if (!seeMarkup) delete r.user_markup_pct;
+  }
   res.json(rows);
 });
 
@@ -220,6 +228,43 @@ router.put('/users/:id/expiry', ownerRequired, (req, res) => {
     summary: `账户有效期：${fmt(u.expires_at)} → ${fmt(expiresAt)}${expiresAt ? `（${Number(raw)} 天）` : ''}`,
   });
   res.json({ ok: true, expires_at: expiresAt });
+});
+
+// 用户单独加价%（仅 BOSS 可设）：叠加在国家加价之上。pct 为 null / '' = 清除（视为没设）
+router.put('/users/:id/markup', ownerRequired, (req, res) => {
+  const u = db.prepare('SELECT id, username, display_name, user_markup_pct FROM users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  const raw = req.body?.pct;
+  let v = null;
+  if (raw !== null && raw !== undefined && raw !== '') {
+    v = Number(raw);
+    if (!isFinite(v) || v < 0 || v > 1000) return res.status(400).json({ error: '加价% 需为 0 ~ 1000 的数字' });
+  }
+  // 清除加价% 时顺带关掉开关（没设 % 时开着没有意义）
+  if (v == null) db.prepare('UPDATE users SET user_markup_pct = NULL, user_markup_enabled = 0 WHERE id = ?').run(u.id);
+  else db.prepare('UPDATE users SET user_markup_pct = ? WHERE id = ?').run(v, u.id);
+  const fmt = (x) => (x == null ? '未设置' : `${x}%`);
+  setAudit(res, {
+    target_id: u.id,
+    target_name: `${u.display_name || ''}（${u.username}）`,
+    summary: `用户加价%：${fmt(u.user_markup_pct)} → ${fmt(v)}`,
+  });
+  res.json({ ok: true, user_markup_pct: v });
+});
+
+// 用户加价开关（管理员可操作）：关 = 该用户按普通国家价；BOSS 没设加价% 时不能开
+router.put('/users/:id/markup-enabled', (req, res) => {
+  const u = db.prepare('SELECT id, username, display_name, user_markup_pct, user_markup_enabled FROM users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  const enabled = !!req.body?.enabled;
+  if (enabled && u.user_markup_pct == null) return res.status(400).json({ error: 'BOSS 还没给该用户设置加价%，暂不能开启' });
+  db.prepare('UPDATE users SET user_markup_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, u.id);
+  setAudit(res, {
+    target_id: u.id,
+    target_name: `${u.display_name || ''}（${u.username}）`,
+    summary: `用户加价：${u.user_markup_enabled ? '开启' : '关闭'} → ${enabled ? '开启' : '关闭'}`,
+  });
+  res.json({ ok: true, user_markup_enabled: enabled });
 });
 
 router.put('/users/:id', (req, res) => {

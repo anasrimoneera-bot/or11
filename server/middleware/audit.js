@@ -6,6 +6,8 @@ const ACTIONS = [
   { re: /^PUT \/users\/(\d+)$/, action: '编辑分销商资料', target: 'user' },
   { re: /^POST \/users\/(\d+)\/reset-password$/, action: '重置分销商密码', target: 'user' },
   { re: /^PUT \/users\/(\d+)\/expiry$/, action: '设置账户有效期', target: 'user' },
+  { re: /^PUT \/users\/(\d+)\/markup$/, action: '设置用户加价%', target: 'user' },
+  { re: /^PUT \/users\/(\d+)\/markup-enabled$/, action: '开关用户加价', target: 'user' },
   { re: /^POST \/users\/(\d+)\/balance$/, action: '调整分销商余额', target: 'user' },
   { re: /^POST \/recharges\/\d+\/approve$/, action: '通过充值申请', target: 'user' },
   { re: /^POST \/recharges\/\d+\/reject$/, action: '驳回充值申请', target: 'user' },

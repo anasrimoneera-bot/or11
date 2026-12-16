@@ -3,6 +3,7 @@ const multer = require('multer');
 const XLSX = require('xlsx');
 const db = require('../db');
 const { vatFactor } = require('../vat');
+const { userMarkupPct, combinedMarkupPct } = require('../userMarkup');
 const { authRequired } = require('../middleware/auth');
 
 const router = express.Router();
@@ -181,11 +182,12 @@ const Q_MASTER = db.prepare('SELECT sku, image_url FROM country_master_skus WHER
 const Q_MARKUP = db.prepare('SELECT markup_pct FROM country_markup WHERE country = ?');
 
 // 每个国家只查一次的缓存(markup 对同一国家是固定的，不该每行重查)
-function makeEnrichCache() {
+// userPct：当前用户自己的加价%（没开 = 0），叠加在国家加价上；国家没设加价仍返回 null（价格暂不可用）
+function makeEnrichCache(userPct = 0) {
   const mk = new Map();
   const vt = new Map();
   return {
-    markup(c) { if (!c) return null; if (!mk.has(c)) { const m = Q_MARKUP.get(c); mk.set(c, m ? Number(m.markup_pct) : null); } return mk.get(c); },
+    markup(c) { if (!c) return null; if (!mk.has(c)) { const m = Q_MARKUP.get(c); mk.set(c, m ? combinedMarkupPct(Number(m.markup_pct), userPct) : null); } return mk.get(c); },
     vat(c) { if (!vt.has(c)) vt.set(c, vatFactor(c)); return vt.get(c); },
   };
 }
@@ -250,7 +252,7 @@ router.post('/preview', authRequired, upload.single('file'), async (req, res) =>
 
   // 大表格时：每国只查一次(缓存) + 每 1024 行让出一次事件循环，
   // 避免 O(N) 同步查询把主线程占满导致整站卡死
-  const cache = makeEnrichCache();
+  const cache = makeEnrichCache(userMarkupPct(req.user.id));
   const enriched = [];
   for (let i = 0; i < rows.length; i++) {
     enriched.push(enrichRow(rows[i], cache));
@@ -409,6 +411,7 @@ router.post('/submit', authRequired, async (req, res) => {
   `);
   const findExisting = db.prepare('SELECT id FROM purchase_orders WHERE order_no = ? AND user_id = ?');
 
+  const userPct = userMarkupPct(req.user.id);
   const tx = db.transaction(() => {
     for (const [orderId, items] of groups.entries()) {
       if (findExisting.get(orderId, req.user.id)) {
@@ -424,7 +427,7 @@ router.post('/submit', authRequired, async (req, res) => {
       // 不信任客户端传的价格，服务端按 (country, sku) 重新查 DropXL 库 + country_markup
       // 用预编译语句(模块级)，避免在事务里逐单/逐行重复 prepare
       const markupRow = Q_MARKUP.get(country);
-      const markupPct = Number(markupRow?.markup_pct) || 0;
+      const markupPct = combinedMarkupPct(Number(markupRow?.markup_pct) || 0, userPct);
 
       let realUsd = 0;
       const resolvedItems = [];
