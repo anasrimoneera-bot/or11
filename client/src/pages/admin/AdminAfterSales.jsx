@@ -170,7 +170,6 @@ function CreateTicket({ onClose, onCreated }) {
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
 
   const submit = async () => {
-    if (!f.user_id) return alert('请选择归属用户');
     if (!f.order_no.trim()) return alert('请填写订单号');
     if (!f.reason) return alert('请选择售后原因');
     if (!f.description.trim()) return alert('请填写备注说明');
@@ -183,7 +182,8 @@ function CreateTicket({ onClose, onCreated }) {
       fd.append('reason', f.reason);
       fd.append('description', f.description);
       for (const file of files) fd.append('files', file);
-      await api.post('/admin/aftersales', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      const { data } = await api.post('/admin/aftersales', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      if (data.reassigned) alert(`该订单在系统里属于「${data.assigned_to}」，工单已归属该用户`);
       onCreated();
     } catch (e) {
       alert(e.response?.data?.error || '提交失败');
@@ -199,9 +199,9 @@ function CreateTicket({ onClose, onCreated }) {
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           <div>
-            <label className="text-xs text-gray-500 block mb-0.5">归属用户 *</label>
+            <label className="text-xs text-gray-500 block mb-0.5">归属用户（订单在系统里时自动归属下单用户，只有历史单才需要选）</label>
             <select className="field w-full" value={f.user_id} onChange={e => set('user_id', e.target.value)}>
-              <option value="">请选择用户</option>
+              <option value="">自动（按系统内订单）</option>
               {users.map(u => (
                 <option key={u.id} value={u.id}>{u.display_name || u.username}（{u.username}）{u.is_admin ? ' - 管理员' : ''}</option>
               ))}

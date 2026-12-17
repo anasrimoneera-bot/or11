@@ -1316,24 +1316,27 @@ router.post('/aftersales/supplier-mail/fetch', async (req, res) => {
 // 管理员/BOSS 代用户提交售后工单（客服代提、历史订单补录）
 router.post('/aftersales', upload.array('files', 10), (req, res) => {
   const { user_id, order_no, country, reason, description, priority } = req.body || {};
-  if (!user_id) return res.status(400).json({ error: '请选择归属用户' });
   if (!order_no || !order_no.trim()) return res.status(400).json({ error: '请填写订单号' });
   if (!reason) return res.status(400).json({ error: '请选择售后原因' });
   if (!description || !description.trim()) return res.status(400).json({ error: '请填写备注说明' });
 
-  const user = db.prepare('SELECT id, username, display_name FROM users WHERE id = ?').get(user_id);
-  if (!user) return res.status(404).json({ error: '用户不存在' });
   const no = order_no.trim();
-  const order = db.prepare('SELECT id, country FROM purchase_orders WHERE order_no = ? AND user_id = ?').get(no, user.id);
-  // 国家选「自动」时只能从系统内订单取；订单不在该用户名下（历史单 / 别的用户的单）就取不到，工单会没有国家，
-  // 也没法发给供应商售后邮箱 → 必须手选
-  if (!country && !order?.country) return res.status(400).json({ error: '该用户名下没有这个订单，无法自动识别国家，请选择国家' });
+  // 在系统全部订单里按订单号匹配（订单号全局唯一）：找到了 → 国家取订单的，工单归属下单用户（不管选的是谁）；
+  // 找不到（历史单）→ 归属所选用户，国家必须手选
+  const order = db.prepare('SELECT id, country, user_id FROM purchase_orders WHERE order_no = ?').get(no);
+  const ownerId = order ? order.user_id : user_id;
+  if (!ownerId) return res.status(400).json({ error: '系统里没有这个订单，请选择归属用户' });
+  const user = db.prepare('SELECT id, username, display_name FROM users WHERE id = ?').get(ownerId);
+  if (!user) return res.status(404).json({ error: '用户不存在' });
+  const ticketCountry = order?.country || country || null;
+  if (!ticketCountry) return res.status(400).json({ error: '系统里没有这个订单，无法自动识别国家，请选择国家' });
+  const reassigned = !!(order && user_id && Number(user_id) !== Number(order.user_id));
 
   const tx = db.transaction(() => {
     const info = db.prepare(`
       INSERT INTO aftersales_tickets (user_id, order_id, order_no, country, title, reason, description, priority, status)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-    `).run(user.id, order?.id || null, no, country || order?.country || null,
+    `).run(user.id, order?.id || null, no, ticketCountry,
       `售后申请 - ${reason}`, reason, description, priority || '中优先级');
     const ticketId = info.lastInsertRowid;
     const insAtt = db.prepare('INSERT INTO aftersales_attachments (ticket_id, filename, original_name, mimetype, size) VALUES (?, ?, ?, ?, ?)');
@@ -1349,7 +1352,7 @@ router.post('/aftersales', upload.array('files', 10), (req, res) => {
     target_name: no,
     summary: `代用户 ${user.display_name || user.username} 提交售后工单 #${id}（订单 ${no}，${reason}）`,
   });
-  res.json({ ok: true, id });
+  res.json({ ok: true, id, assigned_to: user.display_name || user.username, reassigned });
 });
 
 const AS_COUNTRIES = ['美国', '英国', '德国', '法国', '荷兰', '意大利', '西班牙', '波兰'];

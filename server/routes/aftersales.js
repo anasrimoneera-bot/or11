@@ -149,8 +149,10 @@ router.post('/', authRequired, upload.array('files', 10), (req, res) => {
   if (!reason) return res.status(400).json({ error: '请选择售后原因' });
   if (!description || !description.trim()) return res.status(400).json({ error: '请填写备注说明' });
 
-  const order = db.prepare('SELECT id, country FROM purchase_orders WHERE order_no = ? AND user_id = ?').get(order_no, req.user.id);
-  const ticketCountry = country || order?.country || null;
+  // 在系统全部订单里匹配（订单号全局唯一）：别人的订单不能提售后；自己的订单国家以订单为准
+  const order = db.prepare('SELECT id, country, user_id FROM purchase_orders WHERE order_no = ?').get(order_no);
+  if (order && order.user_id !== req.user.id) return res.status(400).json({ error: '该订单不属于你的账户' });
+  const ticketCountry = order?.country || country || null;
   if (!ticketCountry) return res.status(400).json({ error: '请选择订单国家' });
 
   const tx = db.transaction(() => {
