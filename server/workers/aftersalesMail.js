@@ -25,7 +25,7 @@ const Q_EXISTS = db.prepare('SELECT 1 FROM aftersales_supplier_mails WHERE messa
 const Q_TICKET = db.prepare('SELECT id FROM aftersales_tickets WHERE id = ?');
 const Q_BY_SUPPLIER_ID = db.prepare(`
   SELECT t.id FROM aftersales_tickets t
-  LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
+  LEFT JOIN purchase_orders po ON po.order_no = t.order_no
   WHERE t.supplier_order_id IN (?, ?, ?) OR po.dropxl_order_id IN (?, ?, ?)
   ORDER BY (t.status IN ('completed', 'cancelled')), t.created_at DESC LIMIT 1
 `);

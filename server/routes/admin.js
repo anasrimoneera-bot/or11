@@ -1229,7 +1229,7 @@ router.get('/aftersales', (req, res) => {
   const baseFrom = `
     FROM aftersales_tickets t
     JOIN users u ON u.id = t.user_id
-    LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
+    LEFT JOIN purchase_orders po ON po.order_no = t.order_no
   `;
   const rows = db.prepare(`
     SELECT t.*, u.username, u.display_name, po.shop_name, po.created_at AS order_created_at,
@@ -1257,7 +1257,7 @@ router.get('/aftersales/:id', (req, res) => {
            COALESCE(NULLIF(t.supplier_order_id, ''), po.dropxl_order_id) AS supplier_id
     FROM aftersales_tickets t
     JOIN users u ON u.id = t.user_id
-    LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
+    LEFT JOIN purchase_orders po ON po.order_no = t.order_no
     WHERE t.id = ?
   `).get(req.params.id);
   if (!t) return res.status(404).json({ error: '工单不存在' });

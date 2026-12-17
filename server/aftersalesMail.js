@@ -173,7 +173,7 @@ function extractCore(text) {
 const Q_TICKET = db.prepare(`
   SELECT t.*, po.dropxl_order_id AS po_supplier_id
   FROM aftersales_tickets t
-  LEFT JOIN purchase_orders po ON po.order_no = t.order_no AND po.user_id = t.user_id
+  LEFT JOIN purchase_orders po ON po.order_no = t.order_no
   WHERE t.id = ?
 `);
 function supplierIdOf(t) {

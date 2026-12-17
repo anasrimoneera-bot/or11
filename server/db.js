@@ -675,4 +675,13 @@ ensureDefaultCountryMarkup();
   if (!cols.has('created_by')) db.exec('ALTER TABLE shelf_selections ADD COLUMN created_by INTEGER');
 })();
 
+// 售后工单补全国家：以前只在提交人自己名下匹配订单，订单在别的用户名下 / 匹配不到时工单没国家。
+// 订单号全局唯一，按订单号在全部订单里补（只补空的，不改管理员已填的）。工单表很小、order_no 有唯一索引，启动时跑一遍无压力
+db.exec(`
+  UPDATE aftersales_tickets
+     SET country = (SELECT po.country FROM purchase_orders po WHERE po.order_no = aftersales_tickets.order_no)
+   WHERE (country IS NULL OR country = '')
+     AND EXISTS (SELECT 1 FROM purchase_orders po WHERE po.order_no = aftersales_tickets.order_no AND po.country IS NOT NULL AND po.country != '')
+`);
+
 module.exports = db;

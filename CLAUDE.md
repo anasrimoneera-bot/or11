@@ -97,7 +97,7 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - 收信：主进程每 3 分钟 fork 子进程用 IMAP 收（`as_imap_last_uid` 记进度，首次只收 14 天），只认已配置供应商邮箱发来的信；按 In-Reply-To/References → `[Ref AS<n>]` → `Order #<id>` 挂到工单，状态 pending，附件存 `aftersales_supplier_files`。对不上工单的只计数（`as_imap_last_run.unmatched`），不保存。
 - **审核前分销商看不到**：回信只在 `aftersales_supplier_mails`；管理员「审核通过」才插一条 `aftersales_messages`（is_admin=1）+ 把勾选的附件复制成 `aftersales_attachments`。`supplier_order_id` / `supplier_pending` 已加进分销商接口的 `forDistributor` 剔除列表。
 - 供应商回信默认只显示**核心内容**（`body`）：认出供应商工单系统格式（`##- Please type your reply above this line -##`、`-----` 分隔、每段首行「姓名, Dec 13, 2026, 08:41 GMT+1」）就只取最新一段，去掉 logo、往来记录、页脚和 `[XXXXXX-XXXXX]` 工单号；认不出按普通邮件去引用。原文存 `full_body`，管理员可点「显示原文」。核心段里 `Attachment(s):` 列出的附件如果只是 HTML 里的下载链接，会下载下来存成附件。旧数据在模块加载时自动重算。
-- 工单订单匹配：不管谁提交，都按订单号在**系统全部订单**里匹配（`order_no` 全局唯一）。找到 → 国家取订单的，工单归属**下单用户**（管理员代提时选了别的用户也改归下单用户，返回 `reassigned` 提示）；分销商提交别人的订单直接拒绝（「该订单不属于你的账户」）。找不到（历史单）→ 管理员必须选归属用户 + 国家，分销商必须选国家。工单详情里管理员可补填 / 改正国家（`PUT /api/admin/aftersales/:id` 带 `country`），没国家的旧工单（如 #137）在这里补。
+- 工单订单匹配：不管谁提交，都按订单号在**系统全部订单**里匹配（`order_no` 全局唯一）。找到 → 国家取订单的，工单归属**下单用户**（管理员代提时选了别的用户也改归下单用户，返回 `reassigned` 提示）；分销商提交别人的订单直接拒绝（「该订单不属于你的账户」）。找不到（历史单）→ 管理员必须选归属用户 + 国家，分销商必须选国家。工单详情里管理员可补填 / 改正国家（`PUT /api/admin/aftersales/:id` 带 `country`），没国家的旧工单（如 #137）在这里补。管理员侧（工单列表/详情、一键发供应商、IMAP 收信匹配）关联订单只按 `order_no`，不再要求订单和工单同一用户，所以旧工单（订单在别的用户名下）也能显示供应商ID / 店铺；`db.js` 启动时按订单号给没国家的旧工单补国家（只补空的）。分销商侧仍按自己名下的订单查。
 
 
 ### 用户单独加价（`server/userMarkup.js`）
