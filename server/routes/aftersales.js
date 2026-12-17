@@ -149,13 +149,15 @@ router.post('/', authRequired, upload.array('files', 10), (req, res) => {
   if (!reason) return res.status(400).json({ error: '请选择售后原因' });
   if (!description || !description.trim()) return res.status(400).json({ error: '请填写备注说明' });
 
-  const order = db.prepare('SELECT id FROM purchase_orders WHERE order_no = ? AND user_id = ?').get(order_no, req.user.id);
+  const order = db.prepare('SELECT id, country FROM purchase_orders WHERE order_no = ? AND user_id = ?').get(order_no, req.user.id);
+  const ticketCountry = country || order?.country || null;
+  if (!ticketCountry) return res.status(400).json({ error: '请选择订单国家' });
 
   const tx = db.transaction(() => {
     const info = db.prepare(`
       INSERT INTO aftersales_tickets (user_id, order_id, order_no, country, title, reason, description, priority, status)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-    `).run(req.user.id, order?.id || null, order_no, country, `售后申请 - ${reason}`, reason, description, priority || '中优先级');
+    `).run(req.user.id, order?.id || null, order_no, ticketCountry, `售后申请 - ${reason}`, reason, description, priority || '中优先级');
 
     const ticketId = info.lastInsertRowid;
     const insAtt = db.prepare('INSERT INTO aftersales_attachments (ticket_id, filename, original_name, mimetype, size) VALUES (?, ?, ?, ?, ?)');

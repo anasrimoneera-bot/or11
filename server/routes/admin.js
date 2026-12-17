@@ -1325,6 +1325,9 @@ router.post('/aftersales', upload.array('files', 10), (req, res) => {
   if (!user) return res.status(404).json({ error: '用户不存在' });
   const no = order_no.trim();
   const order = db.prepare('SELECT id, country FROM purchase_orders WHERE order_no = ? AND user_id = ?').get(no, user.id);
+  // 国家选「自动」时只能从系统内订单取；订单不在该用户名下（历史单 / 别的用户的单）就取不到，工单会没有国家，
+  // 也没法发给供应商售后邮箱 → 必须手选
+  if (!country && !order?.country) return res.status(400).json({ error: '该用户名下没有这个订单，无法自动识别国家，请选择国家' });
 
   const tx = db.transaction(() => {
     const info = db.prepare(`
@@ -1349,8 +1352,14 @@ router.post('/aftersales', upload.array('files', 10), (req, res) => {
   res.json({ ok: true, id });
 });
 
+const AS_COUNTRIES = ['美国', '英国', '德国', '法国', '荷兰', '意大利', '西班牙', '波兰'];
 router.put('/aftersales/:id', (req, res) => {
-  const { status, admin_note, refund_amount, priority } = req.body || {};
+  const { status, admin_note, refund_amount, priority, country } = req.body || {};
+  // 补填 / 改正工单国家（旧工单可能没国家）
+  if (country !== undefined) {
+    if (!AS_COUNTRIES.includes(country)) return res.status(400).json({ error: '国家不正确' });
+    db.prepare('UPDATE aftersales_tickets SET country = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(country, req.params.id);
+  }
   db.prepare(`
     UPDATE aftersales_tickets
     SET status = COALESCE(?, status),

@@ -215,7 +215,7 @@ function CreateTicket({ onClose, onCreated }) {
             <div>
               <label className="text-xs text-gray-500 block mb-0.5">国家</label>
               <select className="field w-full" value={f.country} onChange={e => set('country', e.target.value)}>
-                <option value="">自动（按系统内订单）</option>
+                <option value="">自动（按系统内订单；系统里没有该订单时必须手选）</option>
                 {COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
@@ -337,7 +337,7 @@ function Detail({ id, onClose, onChanged }) {
           <div className="lg:col-span-2 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <Field label="订单号" value={t.order_no} />
-              <Field label="国家" value={t.country} />
+              <CountryField t={t} reload={load} onChanged={onChanged} />
               <Field label="原因" value={t.reason} />
               <Field label="用户" value={`${t.display_name || ''} (${t.username})`} />
               <Field label="供应商ID" value={t.supplier_id ? `Order #${t.supplier_id}` : ''} />
@@ -430,6 +430,24 @@ function Detail({ id, onClose, onChanged }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// 工单国家：可补填 / 改正（旧工单可能没国家，没国家就发不了供应商售后邮件）
+function CountryField({ t, reload, onChanged }) {
+  const save = async (c) => {
+    if (!c || c === t.country) return;
+    try { await api.put(`/admin/aftersales/${t.id}`, { country: c }); reload(); onChanged?.(); }
+    catch (e) { alert(e.response?.data?.error || '保存失败'); }
+  };
+  return (
+    <div>
+      <div className="text-xs text-gray-500">国家{!t.country && <span className="text-red-500 ml-1">未填写，请选择</span>}</div>
+      <select className={`field py-0.5 ${t.country ? '' : 'border-red-400'}`} value={t.country || ''} onChange={e => save(e.target.value)}>
+        <option value="">-</option>
+        {COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
+      </select>
     </div>
   );
 }
