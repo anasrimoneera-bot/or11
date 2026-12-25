@@ -118,7 +118,7 @@ export default function Recharge() {
                     <td className="px-3 py-2 whitespace-nowrap">{r.created_at}</td>
                     <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{fmtMoney(r.currency, r.amount)} <span className="text-xs text-gray-400">{r.currency}</span></td>
                     <td className="px-3 py-2 font-mono">{r.txn_ref || '-'}</td>
-                    <td className="px-3 py-2"><button className="text-blue-600 hover:underline" onClick={() => openReceipt(r.id)}>查看</button></td>
+                    <td className="px-3 py-2"><button className="text-brand hover:underline" onClick={() => openReceipt(r.id)}>查看</button></td>
                     <td className="px-3 py-2"><span className={`badge ${STATUS[r.status]?.[1] || 'bg-gray-100'}`}>{STATUS[r.status]?.[0] || r.status}</span></td>
                     <td className="px-3 py-2 text-gray-600">{r.review_note || '-'}</td>
                   </tr>

@@ -391,7 +391,7 @@ function AmazonRatesCard() {
           <button
             onClick={refreshFx}
             disabled={refreshing || !keySet}
-            className={`text-sm px-3 py-1 rounded ${keySet ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-200 text-gray-400'} disabled:opacity-60`}
+            className={`text-sm px-3 py-1 rounded ${keySet ? 'bg-brand text-white hover:bg-brand-600 shadow-button' : 'bg-gray-200 text-gray-400'} disabled:opacity-60`}
             title={keySet ? '立即拉取最新汇率' : '请先配置 API Key'}
           >
             {refreshing ? '拉取中...' : '立即拉取'}
@@ -446,7 +446,7 @@ function AmazonRatesCard() {
                 <button
                   onClick={() => save(r.country)}
                   disabled={!isDirty || saving === r.country}
-                  className={`text-xs px-2 rounded shrink-0 whitespace-nowrap ${isDirty ? 'bg-blue-500 text-white hover:bg-blue-600' : 'bg-gray-200 text-gray-400'}`}
+                  className={`text-xs px-2 rounded shrink-0 whitespace-nowrap ${isDirty ? 'bg-brand text-white hover:bg-brand-600' : 'bg-gray-200 text-gray-400'}`}
                 >
                   {saving === r.country ? '...' : '保存'}
                 </button>

@@ -292,7 +292,7 @@ export default function AdminOrders() {
         <div className="flex gap-2 flex-wrap items-center">
           {['all', 'pending_purchase', 'pending_shipment', 'shipped', 'completed', 'cancelled', 'refunded'].map(s => (
             <button key={s} onClick={() => { setFilters({ ...filters, status: s }); setPage(0); }}
-              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md text-sm border ${filters.status === s ? 'bg-orange-500 border-orange-500 text-white' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md text-sm border ${filters.status === s ? 'bg-brand border-brand text-white shadow-button' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
               {s === 'all' ? '全部' : statusLabel[s]}
             </button>
           ))}
@@ -308,7 +308,7 @@ export default function AdminOrders() {
             onChange={e => { setFilters({ ...filters, end: e.target.value }); setPage(0); }} />
           {(filters.start || filters.end) && (
             <button onClick={() => { setFilters({ ...filters, start: '', end: '' }); setPage(0); }}
-              className="text-xs text-blue-600 hover:underline shrink-0 whitespace-nowrap" title="清除时间筛选">清除时间</button>
+              className="text-xs text-brand hover:underline shrink-0 whitespace-nowrap" title="清除时间筛选">清除时间</button>
           )}
           <select className="field py-1 w-auto shrink-0 text-sm" value={filters.country} title="按国家筛选"
             onChange={e => { setFilters({ ...filters, country: e.target.value }); setPage(0); }}>
@@ -371,8 +371,8 @@ export default function AdminOrders() {
                 )}
                 <ProductLinks order={o} base="/admin/catalog" />
                 <AmazonLinks order={o} />
-                <button onClick={() => setDetailOrder(o)} className="text-blue-600 hover:underline">详情</button>
-                <button onClick={() => setAssignOrder(o)} className="text-blue-600 hover:underline">👤 分配</button>
+                <button onClick={() => setDetailOrder(o)} className="text-brand hover:underline">详情</button>
+                <button onClick={() => setAssignOrder(o)} className="text-brand hover:underline">👤 分配</button>
                 <button onClick={() => deleteOrder(o)} className="text-red-600 hover:underline">删除</button>
               </div>
             </div>
@@ -442,7 +442,7 @@ export default function AdminOrders() {
                   <div>{o.display_name || o.username}</div>
                   <button
                     onClick={() => setAssignOrder(o)}
-                    className="text-xs text-blue-600 hover:underline mt-0.5"
+                    className="text-xs text-brand hover:underline mt-0.5"
                     title="把订单归属改到另一个分销商账号"
                   >👤 分配</button>
                 </td>
@@ -518,7 +518,7 @@ export default function AdminOrders() {
                     )}
                     <ProductLinks order={o} base="/admin/catalog" className="text-xs" />
                     <AmazonLinks order={o} className="text-xs" />
-                    <button onClick={() => setDetailOrder(o)} className="text-blue-600 hover:underline text-xs">详情</button>
+                    <button onClick={() => setDetailOrder(o)} className="text-brand hover:underline text-xs">详情</button>
                     <button onClick={() => deleteOrder(o)} className="text-red-600 hover:underline text-xs">删除</button>
                   </div>
                 </td>
@@ -967,7 +967,7 @@ function ManualOrderModal({ onClose, onDone }) {
           <div>
             <div className="flex items-center justify-between">
               <label className="text-xs text-gray-500">商品明细（可选）</label>
-              <button type="button" onClick={addItem} className="text-xs text-blue-600 hover:underline">+ 添加商品行</button>
+              <button type="button" onClick={addItem} className="text-xs text-brand hover:underline">+ 添加商品行</button>
             </div>
             {items.map((it, i) => (
               <div key={i} className="flex gap-1 mt-1">

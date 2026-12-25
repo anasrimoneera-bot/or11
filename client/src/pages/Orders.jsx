@@ -188,7 +188,7 @@ export default function Orders() {
                   {o.tracking_no && <span className="font-mono truncate ml-2 max-w-[12rem]">{o.shipping_carrier ? `[${o.shipping_carrier}] ` : ''}📮{o.tracking_no}</span>}
                 </div>
                 <div className="flex gap-3 mt-1 text-xs" onClick={e => e.stopPropagation()}>
-                  <button onClick={() => editTracking(o)} className="text-blue-600">✏️ {o.tracking_no ? '改跟踪号' : '填跟踪号'}</button>
+                  <button onClick={() => editTracking(o)} className="text-brand">✏️ {o.tracking_no ? '改跟踪号' : '填跟踪号'}</button>
                   {o.status === 'pending_purchase' && <button onClick={() => confirmPurchase(o)} className="text-green-600 font-medium">✓ 确认采购</button>}
                   <ProductLinks order={o} base="/catalog" />
                   <AmazonLinks order={o} />
@@ -266,7 +266,7 @@ export default function Orders() {
                   <td className="px-3 py-2 whitespace-nowrap">{o.shipping_carrier || '-'}</td>
                   <td className="px-3 py-2">
                     <span className="font-mono break-all">{o.tracking_no || '-'}</span>
-                    <button onClick={() => editTracking(o)} className="ml-1 text-gray-400 hover:text-blue-600" title="编辑跟踪号">✏️</button>
+                    <button onClick={() => editTracking(o)} className="ml-1 text-gray-400 hover:text-brand" title="编辑跟踪号">✏️</button>
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex flex-col items-start gap-1">
@@ -279,7 +279,7 @@ export default function Orders() {
                       {o.status === 'pending_purchase' && <button onClick={() => confirmPurchase(o)} className="px-2 py-0.5 rounded bg-green-600 hover:bg-green-700 text-white font-medium">确认采购</button>}
                       <ProductLinks order={o} base="/catalog" />
                       <AmazonLinks order={o} />
-                      <button onClick={() => setDetailId(o.id)} className="text-blue-600 hover:underline">查看</button>
+                      <button onClick={() => setDetailId(o.id)} className="text-brand hover:underline">查看</button>
                     </div>
                   </td>
                 </tr>
@@ -416,7 +416,7 @@ function OrderDetailModal({ id, onClose, onChanged }) {
               )}
 
               {!edit && order.status === 'pending_purchase' && (
-                <div className="mb-2"><button onClick={startEdit} className="text-blue-600 hover:underline text-sm">✏️ 编辑收货信息 / 亚马逊金额</button></div>
+                <div className="mb-2"><button onClick={startEdit} className="text-brand hover:underline text-sm">✏️ 编辑收货信息 / 亚马逊金额</button></div>
               )}
 
               {!edit && order.shipping && (
@@ -543,7 +543,7 @@ function PayCurrencyModal({ order, onClose, onDone }) {
 
 function StatCard({ label, value, color, active, onClick }) {
   return (
-    <button onClick={onClick} className={`${color} text-white rounded-xl p-4 text-left ${active ? 'ring-4 ring-offset-2 ring-orange-300' : 'opacity-90 hover:opacity-100'}`}>
+    <button onClick={onClick} className={`${color} text-white rounded-xl p-4 text-left ${active ? 'ring-4 ring-offset-2 ring-brand-300' : 'opacity-90 hover:opacity-100'}`}>
       <div className="text-3xl font-bold">{value || 0}</div>
       <div className="text-sm">{label}</div>
     </button>

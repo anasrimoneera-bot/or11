@@ -7,12 +7,17 @@ html, body, #root {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
-  background: #f3f4f6;
-  color: #1f2937;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  background: #f6f9fc;
+  color: #0a2540;
   /* 防止部分组件越界把整页拉出横向滚动条（手机端尤其影响阅读） */
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer base {
+  h1, h2 { letter-spacing: -0.02em; }
 }
 
 /* 放进 components 层，工具类（如 py-1 / w-auto / text-xs）才能覆盖这些默认值 */
@@ -22,19 +27,49 @@ body {
   }
 
   .btn {
-    @apply inline-flex items-center gap-1 px-4 py-2 rounded-md font-medium transition;
+    @apply inline-flex items-center gap-1 px-4 py-2 rounded-lg font-medium transition duration-300 ease-out
+      focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-1
+      active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100;
   }
-  .btn-primary { @apply bg-blue-600 hover:bg-blue-700 text-white; }
-  .btn-success { @apply bg-green-600 hover:bg-green-700 text-white; }
-  .btn-danger { @apply bg-red-600 hover:bg-red-700 text-white; }
-  .btn-warning { @apply bg-orange-500 hover:bg-orange-600 text-white; }
+  .btn-primary {
+    @apply bg-brand text-white shadow-button hover:bg-brand-600 hover:-translate-y-0.5 hover:shadow-button-hover
+      active:translate-y-0 active:shadow-pressed disabled:translate-y-0 disabled:hover:bg-brand disabled:shadow-none;
+  }
+  .btn-success { @apply bg-green-600 hover:bg-green-700 text-white shadow-solid active:shadow-pressed; }
+  .btn-danger { @apply bg-red-600 hover:bg-red-700 text-white shadow-solid active:shadow-pressed; }
+  .btn-warning { @apply bg-orange-500 hover:bg-orange-600 text-white shadow-solid active:shadow-pressed; }
   .btn-ghost { @apply bg-gray-100 hover:bg-gray-200 text-gray-700; }
 
   .field {
-    @apply w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400;
+    @apply w-full bg-white border border-gray-300 rounded-lg px-3 py-2 transition duration-200
+      focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20;
   }
 
   .badge {
     @apply inline-block text-xs px-2 py-1 rounded-md;
   }
+
+  /* 商品卡：悬停上浮并扩散阴影 */
+  .card-hover {
+    @apply transition duration-[400ms] ease-out hover:-translate-y-1 hover:shadow-card-hover;
+  }
+
+  /* 40px 网格底纹，只铺在内容区顶部并向下淡出，不盖过内容 */
+  .grid-backdrop { @apply relative isolate; }
+  .grid-backdrop::before {
+    content: '';
+    @apply absolute inset-x-0 top-0 h-72 pointer-events-none -z-10;
+    background-image:
+      linear-gradient(rgba(99, 91, 255, 0.10) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(99, 91, 255, 0.10) 1px, transparent 1px);
+    background-size: 40px 40px;
+    opacity: 0.4;
+    -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+    mask-image: linear-gradient(to bottom, #000, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .card-hover { transition: none; }
+  .btn:hover, .btn:active, .card-hover:hover { transform: none; }
 }

@@ -15,7 +15,7 @@ export default function PhoneCases() {
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
           {products.map(p => (
-            <div key={p.id} className="bg-white rounded-xl shadow border overflow-hidden flex flex-col">
+            <div key={p.id} className="card-hover bg-white rounded-xl shadow border overflow-hidden flex flex-col">
               <div className="aspect-square bg-gray-50">
                 {p.image_url
                   ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" />

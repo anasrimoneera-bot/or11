@@ -244,7 +244,7 @@ export default function PurchaseProducts() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="col-span-2 flex justify-between items-center">
                 <label className="text-sm">订单号 *</label>
-                <button onClick={useAmazonNo} className="text-xs text-blue-600">使用亚马逊订单号</button>
+                <button onClick={useAmazonNo} className="text-xs text-brand">使用亚马逊订单号</button>
               </div>
               <input className="col-span-2 field" placeholder="请输入亚马逊订单号" value={form.order_no} onChange={e => setForm({ ...form, order_no: e.target.value })} />
 
@@ -491,7 +491,7 @@ function OrderGroupCard({ group, exchangeRate, onRemove, onEditShipping }) {
       <div className="flex items-center justify-between mb-2">
         <div className="font-medium">订单详情：</div>
         {onEditShipping && !editAddr && (
-          <button type="button" onClick={() => { setAddr(group.shipping); setEditAddr(true); }} className="text-xs text-blue-600 hover:underline">✏️ 编辑买家地址</button>
+          <button type="button" onClick={() => { setAddr(group.shipping); setEditAddr(true); }} className="text-xs text-brand hover:underline">✏️ 编辑买家地址</button>
         )}
       </div>
       {!editAddr ? (
@@ -519,7 +519,7 @@ function OrderGroupCard({ group, exchangeRate, onRemove, onEditShipping }) {
           </div>
           <div className="flex justify-end gap-2 mt-2">
             <button type="button" onClick={cancelAddr} className="text-xs px-3 py-1 rounded border">取消</button>
-            <button type="button" onClick={saveAddr} className="text-xs px-3 py-1 rounded bg-blue-600 text-white">✓ 应用到本订单</button>
+              <button type="button" onClick={saveAddr} className="text-xs px-3 py-1 rounded-md bg-brand hover:bg-brand-600 text-white">✓ 应用到本订单</button>
           </div>
           <div className="text-xs text-gray-500 mt-1">修改后将用新地址提交，确认采购时按此地址推送到供应商。</div>
         </div>
