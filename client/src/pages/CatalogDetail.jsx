@@ -28,7 +28,7 @@ export default function CatalogDetail() {
   return (
     <div className="space-y-4 max-w-6xl mx-auto">
       {back}
-      <div className="bg-white rounded-xl shadow border p-4 md:p-6 grid md:grid-cols-2 gap-6">
+      <div className="bg-white rounded-xl shadow p-4 md:p-6 grid md:grid-cols-2 gap-6">
         <div className="space-y-3 min-w-0">
           <div className="aspect-square bg-gray-50 rounded-lg flex items-center justify-center overflow-hidden">
             {img
@@ -88,7 +88,7 @@ export default function CatalogDetail() {
 
 function Section({ title, text }) {
   return (
-    <div className="bg-white rounded-xl shadow border p-4 md:p-6">
+    <div className="bg-white rounded-xl shadow p-4 md:p-6">
       <h2 className="font-semibold mb-3">{title}</h2>
       <div className="bg-gray-50 rounded-lg p-4 text-sm text-gray-700 leading-relaxed whitespace-pre-line break-words">{text}</div>
     </div>

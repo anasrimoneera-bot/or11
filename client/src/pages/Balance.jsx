@@ -33,7 +33,7 @@ export default function Balance() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">💼 我的余额记录</h1>
-        <Link to="/recharge" className="btn btn-success">💳 去充值</Link>
+        <Link to="/recharge" className="btn btn-primary">💳 去充值</Link>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -48,12 +48,12 @@ export default function Balance() {
       </div>
 
       <div className="rounded-xl shadow overflow-hidden">
-        <div className="bg-purple-600 text-white p-4 font-medium flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white border-b p-4 font-semibold text-gray-900 flex flex-wrap items-center justify-between gap-2">
           <span>📓 余额变动记录</span>
           <div className="flex gap-1 text-sm">
             {['all', ...WALLET_CURRENCIES].map(c => (
               <button key={c} onClick={() => setCurrency(c)}
-                className={`px-2 py-0.5 rounded ${currency === c ? 'bg-white text-purple-700' : 'bg-white/20 hover:bg-white/30'}`}>
+                className={`px-2.5 py-0.5 rounded-md font-medium transition-colors ${currency === c ? 'bg-brand text-white shadow-button' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                 {c === 'all' ? '全部' : c}
               </button>
             ))}
@@ -121,11 +121,11 @@ export default function Balance() {
 
 function BigStat({ title, value, icon, bg }) {
   return (
-    <div className={`${bg} text-white rounded-xl p-5 flex items-center gap-4`}>
-      <div className="w-12 h-12 rounded-full bg-white/30 flex items-center justify-center text-2xl font-bold">{icon}</div>
-      <div>
-        <div className="text-sm opacity-90">{title}</div>
-        <div className="text-2xl font-bold">{value}</div>
+    <div className="bg-white rounded-xl shadow p-5 flex items-center gap-4">
+      <div className={`w-12 h-12 shrink-0 rounded-[10px] ${bg} text-white flex items-center justify-center text-xl font-bold shadow-solid`}>{icon}</div>
+      <div className="min-w-0">
+        <div className="text-sm text-gray-500">{title}</div>
+        <div className="text-2xl font-bold text-gray-900 tabular-nums">{value}</div>
       </div>
     </div>
   );

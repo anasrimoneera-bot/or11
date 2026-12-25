@@ -59,7 +59,7 @@ function SmtpCard() {
   };
 
   return (
-    <div className="bg-white rounded-xl shadow border p-5 space-y-3">
+    <div className="bg-white rounded-xl shadow p-5 space-y-3">
       <div className="border-b pb-3">
         <div className="font-semibold">📧 邮件(SMTP)设置 <span className="badge bg-red-100 text-red-700 ml-1">仅 BOSS</span></div>
         <div className="text-xs text-gray-500 mt-1">
@@ -155,7 +155,7 @@ function AftersalesMailCard() {
   const lr = f.last_run;
 
   return (
-    <div className="bg-white rounded-xl shadow border p-5 space-y-3">
+    <div className="bg-white rounded-xl shadow p-5 space-y-3">
       <div className="border-b pb-3">
         <div className="font-semibold">📮 售后邮箱 <span className="badge bg-red-100 text-red-700 ml-1">仅 BOSS</span></div>
         <div className="text-xs text-gray-500 mt-1">
@@ -236,7 +236,7 @@ function AutoSyncCard() {
   const fmt = (s) => s ? new Date(s).toLocaleString('zh-CN', { hour12: false }) : '从未运行';
   const last = status?.last_run;
   return (
-    <div className="bg-white rounded-xl shadow border p-5 space-y-3">
+    <div className="bg-white rounded-xl shadow p-5 space-y-3">
       <div className="border-b pb-3 flex items-center justify-between flex-wrap gap-2">
         <div>
           <div className="font-semibold">🔁 自动同步调度</div>
@@ -369,7 +369,7 @@ function AmazonRatesCard() {
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '从未';
 
   return (
-    <div className="bg-white rounded-xl shadow border p-5 space-y-4">
+    <div className="bg-white rounded-xl shadow p-5 space-y-4">
       <div className="border-b pb-3">
         <div className="font-semibold">🌐 亚马逊各国汇率（外币 → 人民币）</div>
         <div className="text-xs text-gray-500 mt-1">
@@ -479,7 +479,7 @@ function DropxlAccountsCard() {
   useEffect(load, []);
 
   return (
-    <div className="bg-white rounded-xl shadow border p-5 space-y-4">
+    <div className="bg-white rounded-xl shadow p-5 space-y-4">
       <div className="border-b pb-3">
         <div className="font-semibold">🔑 供应商多国账户</div>
         <div className="text-xs text-gray-500 mt-1">

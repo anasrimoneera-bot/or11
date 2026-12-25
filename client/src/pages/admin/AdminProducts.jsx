@@ -95,7 +95,7 @@ export default function AdminProducts() {
       <CountryMarkupCard markup={markup} onChange={loadMarkup} />
       {isOwner && <CountryVatCard onChange={loadProducts} />}
 
-      <div className="bg-white rounded-xl shadow border">
+      <div className="bg-white rounded-xl shadow">
         <div className="border-b p-4 flex items-end gap-3 flex-wrap">
           <div className="text-sm">
             <div className="text-xs text-gray-500">当前国家</div>
@@ -234,7 +234,7 @@ export default function AdminProducts() {
 
 function MasterUploadGrid({ masterStatus, isOwner, onChange }) {
   return (
-    <div className="bg-white rounded-xl shadow border">
+    <div className="bg-white rounded-xl shadow">
       <div className="border-b px-4 py-3 font-medium">
         📑 各国销售总表（SKU 白名单 + 主图）
         <span className="text-xs text-gray-500 font-normal ml-2">
@@ -342,7 +342,7 @@ function MasterCard({ country, status, isOwner, onChange }) {
 
 function CountryUploadGrid({ status, accounts, masterStatus, onChange, activeCountry, setActiveCountry }) {
   return (
-    <div className="bg-white rounded-xl shadow border">
+    <div className="bg-white rounded-xl shadow">
       <div className="border-b px-4 py-3 font-medium">
         🗂️ 各国库存文件
         <span className="text-xs text-gray-500 font-normal ml-2">每个国家上传一次即覆盖该国全量库存，分销商立即可下载</span>
@@ -505,7 +505,7 @@ function CountryMarkupCard({ markup, onChange }) {
     }
   };
   return (
-    <div className="bg-white rounded-xl shadow border">
+    <div className="bg-white rounded-xl shadow">
       <div className="border-b px-4 py-3 font-medium">
         💰 按国家加价规则
         <span className="text-xs text-gray-500 font-normal ml-2">
@@ -560,7 +560,7 @@ function CountryVatCard({ onChange }) {
     }
   };
   return (
-    <div className="bg-white rounded-xl shadow border">
+    <div className="bg-white rounded-xl shadow">
       <div className="border-b px-4 py-3 font-medium">
         🧾 按国家增值税（仅 BOSS 可见）
         <span className="text-xs text-gray-500 font-normal ml-2">

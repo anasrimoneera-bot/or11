@@ -35,6 +35,9 @@ export default {
           900: '#0a2540',
         },
       },
+      fontSize: {
+        '2xl': ['1.75rem', { lineHeight: '1.25' }],
+      },
       fontFamily: {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', '"PingFang SC"', '"Microsoft YaHei"', '"Helvetica Neue"', 'Arial', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
@@ -47,6 +50,9 @@ export default {
         'button-hover': '0 4px 10px rgba(99,91,255,0.40), inset 0 1px 0 rgba(255,255,255,0.20)',
         pressed: 'inset 0 2px 4px rgba(0,0,0,0.20)',
         solid: '0 1px 3px rgba(10,37,64,0.15), inset 0 1px 0 rgba(255,255,255,0.20)',
+        secondary: '0 1px 2px rgba(10,37,64,0.06), 0 1px 1px rgba(10,37,64,0.04)',
+        'secondary-hover': '0 2px 6px rgba(10,37,64,0.08), 0 1px 2px rgba(10,37,64,0.06)',
+        'pressed-light': 'inset 0 1px 3px rgba(10,37,64,0.12)',
       },
     },
   },

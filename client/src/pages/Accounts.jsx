@@ -84,7 +84,7 @@ export default function Accounts() {
       <div className="bg-white rounded-xl shadow p-5">
         <div className="flex items-center justify-between mb-4">
           <div className="font-medium text-orange-600">🏪 店铺管理</div>
-          <button onClick={() => setShowShop(true)} className="btn btn-warning text-sm">+ 添加店铺</button>
+          <button onClick={() => setShowShop(true)} className="btn btn-primary text-sm">+ 添加店铺</button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {shops.map(s => (

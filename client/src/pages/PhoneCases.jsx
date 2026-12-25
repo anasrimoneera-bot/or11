@@ -8,14 +8,14 @@ export default function PhoneCases() {
       <h1 className="text-2xl font-bold">📱 定制手机壳</h1>
 
       {products.length === 0 ? (
-        <div className="bg-white rounded-xl shadow border p-10 text-center text-gray-400">
+        <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
           <div className="text-5xl mb-3">📱</div>
           <div>定制手机壳产品资料准备中，图片和名称上线后在此展示</div>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
           {products.map(p => (
-            <div key={p.id} className="card-hover bg-white rounded-xl shadow border overflow-hidden flex flex-col">
+            <div key={p.id} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col">
               <div className="aspect-square bg-gray-50">
                 {p.image_url
                   ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" />

@@ -198,7 +198,7 @@ export default function PurchaseProducts() {
                 type="button"
                 onClick={batchPurchase}
                 disabled={!preview || previewing || (preview && preview.summary.ready_to_submit_groups === 0)}
-                className="btn btn-success"
+                className="btn btn-primary"
               >
                 批量采购
               </button>
@@ -344,7 +344,7 @@ export default function PurchaseProducts() {
                 <b className="text-xl text-red-600">¥{purchaseCny.toFixed(2)}</b>
               </div>
             </div>
-            <button disabled={submitting} onClick={submit} className="btn btn-success w-full justify-center mt-4">
+            <button disabled={submitting} onClick={submit} className="btn btn-primary w-full justify-center mt-4">
               {submitting ? '提交中...' : '✓ 提交采购订单'}
             </button>
           </div>
@@ -447,7 +447,7 @@ function BatchConfirmModal({ preview, onClose, onSubmit, onEditShipping, submitt
           <button
             onClick={handleSubmit}
             disabled={submitting || submittableGroups.length === 0}
-            className="btn btn-success"
+            className="btn btn-primary"
           >
             {submitting ? '提交中...' : `✓ 确认提交 ${submittableGroups.length} 组`}
           </button>
