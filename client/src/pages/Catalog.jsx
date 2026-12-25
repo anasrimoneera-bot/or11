@@ -184,7 +184,7 @@ export default function Catalog() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">🛍️ 产品展示</h1>
+        <h1 className="text-2xl font-bold">🛍️ 亚马逊产品</h1>
         <button onClick={() => setPanel(v => !v)} className="btn btn-ghost border text-sm">🎯 选品上架 / 同步码</button>
       </div>
       {panel && <ShelfPanel onClose={() => setPanel(false)} />}
@@ -209,7 +209,6 @@ export default function Catalog() {
               <option key={node.path} value={node.path}>{'\u00A0\u00A0'.repeat(depth)}{depth ? '└ ' : ''}{node.zh || node.label || '其他'} ({node.total})</option>
             ))}
           </select>
-          <Link to={`${base}/phone-cases`} className="mt-2 block text-sm text-blue-600">📱 定制手机壳 →</Link>
         </div>
         <aside className="hidden md:block w-64 shrink-0 bg-white rounded-xl shadow border">
           <div className="px-4 py-3 border-b font-medium">☰ 产品类目</div>
@@ -219,11 +218,6 @@ export default function Catalog() {
               <CatNode key={n.path} node={n} depth={0} selected={category} expanded={expanded} onToggle={toggle} onPick={pickCategory}
                 onEditZh={isOwner ? editZh : null} />
             ))}
-          </div>
-          <div className="p-2 border-t">
-            <Link to={`${base}/phone-cases`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
-              📱 <span>定制手机壳</span>
-            </Link>
           </div>
         </aside>
 
