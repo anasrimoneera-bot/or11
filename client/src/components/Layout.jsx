@@ -114,7 +114,7 @@ export default function Layout({ user, setUser }) {
       </aside>
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-        <header className="h-14 md:h-16 bg-white border-b flex items-center justify-between px-3 md:px-6 shadow-sm gap-2">
+        <header className="h-14 md:h-16 bg-white/80 backdrop-blur-md border-b border-gray-200 flex items-center justify-between px-3 md:px-8 gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -130,7 +130,7 @@ export default function Layout({ user, setUser }) {
           </div>
           <div className="flex items-center gap-2 md:gap-3 text-sm">
             <span className="text-gray-500 hidden md:inline">欢迎，</span>
-            <div className={`w-8 h-8 md:w-9 md:h-9 rounded-full text-white flex items-center justify-center font-semibold ${user?.is_admin ? 'bg-purple-600' : 'bg-red-500'}`}>
+            <div className={`w-8 h-8 md:w-9 md:h-9 rounded-full text-white flex items-center justify-center font-semibold ${user?.is_admin ? 'bg-brand' : 'bg-navy-700'}`}>
               {(user?.display_name || user?.username || '?').slice(0, 1)}
             </div>
             <span className="font-medium truncate max-w-[6rem] md:max-w-none hidden sm:inline">{user?.display_name || user?.username}</span>
@@ -142,7 +142,7 @@ export default function Layout({ user, setUser }) {
           </div>
         </header>
         {user?.is_owner && <RechargeAlert />}
-        <main className="grid-backdrop flex-1 overflow-y-auto p-3 md:p-6">
+        <main className="grid-backdrop flex-1 overflow-y-auto p-3 md:px-8 md:py-7">
           <ErrorBoundary key={location.pathname}>
             <Outlet />
           </ErrorBoundary>

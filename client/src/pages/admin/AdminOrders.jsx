@@ -283,7 +283,7 @@ export default function AdminOrders() {
             <input type="file" accept=".xlsx,.xls" className="hidden" onChange={importTracking} />
           </label>
           <button onClick={importHistory} className="btn btn-warning text-sm py-1.5">📥 导入历史订单</button>
-          <button onClick={sync} className="btn btn-primary text-sm py-1.5">🔄 从供应商同步跟踪号/状态</button>
+          <button onClick={sync} className="btn btn-secondary text-sm py-1.5">🔄 从供应商同步跟踪号/状态</button>
         </div>
       </div>
 
@@ -323,7 +323,7 @@ export default function AdminOrders() {
             ))}
           </select>
           <input className="field py-1 text-sm flex-1 min-w-[10rem] sm:max-w-xs" placeholder="搜索订单号/用户/店铺" value={filters.q} onChange={e => setFilters({ ...filters, q: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') doSearch(); }} />
-          <button onClick={doSearch} className="btn btn-warning text-sm py-1.5 shrink-0">搜索</button>
+          <button onClick={doSearch} className="btn btn-primary text-sm py-1.5 shrink-0">搜索</button>
         </div>
       </div>
 
@@ -759,7 +759,7 @@ function OrderDetailModal({ orderId, onClose, onSaved }) {
                 <>
                   <div className="text-green-700">已成功推送，供应商订单号：<b className="font-mono">{data.dropxl_order_id}</b></div>
                   {data.dropxl_push_status === 'failed' && data.dropxl_push_error && <div className="text-xs text-red-500 mt-1 break-all">最近一次再次推送失败：{data.dropxl_push_error}</div>}
-                  <button onClick={pushDropxl} disabled={pushing} className="btn btn-warning mt-2 text-sm">{pushing ? '推送中...' : '🚚 再次推送到供应商'}</button>
+                  <button onClick={pushDropxl} disabled={pushing} className="btn btn-primary mt-2 text-sm">{pushing ? '推送中...' : '🚚 再次推送到供应商'}</button>
                 </>
               ) : (
                 <>
@@ -768,7 +768,7 @@ function OrderDetailModal({ orderId, onClose, onSaved }) {
                   </div>
                   {data.dropxl_push_error && <div className="text-xs text-red-500 mt-1 break-all">错误：{data.dropxl_push_error}</div>}
                   <div className="text-xs text-gray-500 mt-1">省份需填供应商要求的简写（如 CA / NY）。订正省份并保存后，点下方「推送到供应商」即可创建订单。</div>
-                  <button onClick={pushDropxl} disabled={pushing} className="btn btn-success mt-2 text-sm">{pushing ? '推送中...' : '🚚 推送到供应商'}</button>
+                  <button onClick={pushDropxl} disabled={pushing} className="btn btn-primary mt-2 text-sm">{pushing ? '推送中...' : '🚚 推送到供应商'}</button>
                 </>
               )}
             </div>
@@ -1110,7 +1110,7 @@ function StaffConfirmModal({ order, onClose, onDone }) {
         </div>
         <div className="flex justify-end gap-2">
           <button className="btn btn-ghost" onClick={onClose}>取消</button>
-          <button className="btn btn-success" disabled={busy} onClick={submit}>{busy ? '处理中…' : '✓ 确认扣款'}</button>
+          <button className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? '处理中…' : '✓ 确认扣款'}</button>
         </div>
       </div>
     </div>
@@ -1189,7 +1189,7 @@ function ConfirmModal({ order, onClose, onDone, onPushed }) {
         {!order.dropxl_order_id && <div className="text-xs text-gray-500 -mt-2 mb-3">该订单尚未推送供应商：确认后先推送，推送成功才扣款；推送失败不扣款，订单保持待采购。未对接供应商 API 的国家不推送，直接确认，需导出采购模板手动下单。</div>}
         <div className="flex justify-end gap-2">
           <button className="btn btn-ghost" onClick={onClose}>取消</button>
-          <button className="btn btn-success" onClick={submit}>✓ 确认扣款</button>
+          <button className="btn btn-primary" onClick={submit}>✓ 确认扣款</button>
         </div>
       </div>
     </div>

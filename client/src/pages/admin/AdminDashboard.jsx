@@ -48,10 +48,10 @@ function Stat({ title, value, bg, icon, onClick, badge }) {
   return (
     <div
       onClick={onClick}
-      className={`${bg} text-white rounded-xl p-5 flex items-center justify-between ${onClick ? 'cursor-pointer hover:opacity-90 transition' : ''}`}
+      className={`bg-white rounded-xl shadow p-5 flex items-center justify-between gap-3 ${onClick ? 'card-hover cursor-pointer' : ''}`}
     >
-      <div>
-        <div className="text-sm opacity-80 flex items-center gap-2">
+      <div className="min-w-0">
+        <div className="text-sm text-gray-500 flex items-center gap-2">
           {title}
           {badge > 0 && (
             <span className="inline-flex items-center justify-center bg-red-500 text-white text-xs font-bold rounded-full min-w-[18px] h-[18px] px-1 animate-pulse" title={`${badge} 个新问题`}>
@@ -59,9 +59,9 @@ function Stat({ title, value, bg, icon, onClick, badge }) {
             </span>
           )}
         </div>
-        <div className="text-2xl font-bold mt-1">{value}</div>
+        <div className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">{value}</div>
       </div>
-      <div className="text-4xl opacity-50">{icon}</div>
+      <div className={`w-11 h-11 shrink-0 rounded-[10px] ${bg} bg-opacity-10 flex items-center justify-center text-2xl`}>{icon}</div>
     </div>
   );
 }

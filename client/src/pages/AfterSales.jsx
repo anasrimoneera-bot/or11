@@ -103,11 +103,11 @@ export default function AfterSales() {
 function StatCard({ label, value, color, active, onClick }) {
   return (
     <div
-      className={`${color} text-white rounded-xl p-4 cursor-pointer transition-all ${active ? 'ring-4 ring-white/60 scale-105' : 'opacity-80 hover:opacity-100'}`}
+      className={`card-hover bg-white rounded-xl shadow p-4 cursor-pointer ${active ? 'ring-2 ring-brand' : ''}`}
       onClick={onClick}
     >
-      <div className="text-3xl font-bold">{value || 0}</div>
-      <div className="text-sm">{label}</div>
+      <div className="flex items-center gap-2 text-xs font-medium text-gray-500"><span className={`w-2 h-2 rounded-full ${color}`} />{label}</div>
+      <div className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">{value || 0}</div>
     </div>
   );
 }
@@ -215,7 +215,7 @@ function CreateWizard({ onClose, onCreated }) {
                   <label className="text-sm">搜索并选择订单</label>
                   <div className="flex gap-2 mt-1">
                     <input className="field" placeholder="请输入订单号、品牌或国家来搜索..." value={searchQ} onChange={e => setSearchQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && doSearch()} />
-                    <button onClick={doSearch} className="btn btn-warning">搜索</button>
+                    <button onClick={doSearch} className="btn btn-primary">搜索</button>
                   </div>
                   <div className="text-xs text-gray-500 mt-1">请输入订单号、品牌或国家名进行搜索，找到订单后点击"选择"按钮</div>
                   <button className="text-sm text-brand mt-2" onClick={() => setManual(true)}>找不到订单？手动填写历史订单 →</button>
@@ -289,7 +289,7 @@ function CreateWizard({ onClose, onCreated }) {
               )}
 
               <div className="flex justify-end mt-6">
-                <button disabled={!order} onClick={() => setStep(2)} className={`btn ${order ? 'btn-warning' : 'btn-ghost opacity-50'}`}>下一步</button>
+                <button disabled={!order} onClick={() => setStep(2)} className={`btn ${order ? 'btn-primary' : 'btn-ghost opacity-50'}`}>下一步</button>
               </div>
             </div>
           )}
@@ -337,7 +337,7 @@ function CreateWizard({ onClose, onCreated }) {
               <div className="flex justify-between mt-6">
                 <button onClick={() => setStep(1)} className="btn btn-ghost">上一步</button>
                 <button disabled={!reason || !description.trim() || files.length === 0} onClick={() => setStep(3)}
-                  className={`btn ${(reason && description.trim() && files.length) ? 'btn-warning' : 'btn-ghost opacity-50'}`}>下一步</button>
+                  className={`btn ${(reason && description.trim() && files.length) ? 'btn-primary' : 'btn-ghost opacity-50'}`}>下一步</button>
               </div>
             </div>
           )}
@@ -357,7 +357,7 @@ function CreateWizard({ onClose, onCreated }) {
               </div>
               <div className="flex justify-between">
                 <button onClick={() => setStep(2)} className="btn btn-ghost">上一步</button>
-                <button disabled={submitting} onClick={submit} className="btn btn-success">
+                <button disabled={submitting} onClick={submit} className="btn btn-primary">
                   {submitting ? '提交中...' : '✓ 确认提交工单'}
                 </button>
               </div>

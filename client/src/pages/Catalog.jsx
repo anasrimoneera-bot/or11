@@ -191,7 +191,7 @@ export default function Catalog() {
       {pickResult && <PickResult r={pickResult} onClose={() => setPickResult(null)} />}
       {recycleOpen && <RecycleBin country={country} onClose={() => setRecycleOpen(false)} onRestored={() => { setReload(n => n + 1); loadCats(); }} />}
 
-      <div className="bg-white rounded-xl shadow border p-3 flex flex-col sm:flex-row gap-2">
+      <div className="bg-white rounded-xl shadow p-3 flex flex-col sm:flex-row gap-2">
         <input className="field flex-1" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()}
           placeholder="搜索 SKU 或产品名称…" />
         <select className="field sm:w-36" value={country} onChange={e => pickCountry(e.target.value)}>
@@ -210,7 +210,7 @@ export default function Catalog() {
             ))}
           </select>
         </div>
-        <aside className="hidden md:block w-64 shrink-0 bg-white rounded-xl shadow border">
+        <aside className="hidden md:block w-64 shrink-0 bg-white rounded-xl shadow">
           <div className="px-4 py-3 border-b font-medium">☰ 产品类目</div>
           <div className="p-2 space-y-0.5">
             <CatItem label="全部产品" count={cats.total} depth={0} active={category === null} onClick={() => pickCategory(null)} />
@@ -308,7 +308,7 @@ export default function Catalog() {
           {!loading && data.rows.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
               {data.rows.map(p => (
-                <div key={p.code} className={`card-hover bg-white rounded-xl shadow border overflow-hidden flex flex-col ${selected.has(p.code) ? 'ring-2 ring-brand' : ''}`}>
+                <div key={p.code} className={`card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col ${selected.has(p.code) ? 'ring-2 ring-brand' : ''}`}>
                   <Link to={`${base}/${code}/${encodeURIComponent(p.code)}`} className="relative aspect-square bg-gray-50 block" title="查看商品详情">
                     {p.image_url
                       ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />
@@ -536,7 +536,7 @@ function ShelfPanel({ onClose }) {
   const st = (s) => (s ? Object.entries({ selected: '已选', listed: '已在店铺', no_stock: '无库存', violation: '违规排除', not_in_master: '不在总表', queued: '本轮处理', remaining: '待上架' })
     .filter(([k]) => s[k] !== undefined).map(([k, l]) => `${l} ${s[k]}`).join(' · ') : '');
   return (
-    <div className="bg-white rounded-xl shadow border p-4 space-y-4 text-sm">
+    <div className="bg-white rounded-xl shadow p-4 space-y-4 text-sm">
       <div className="flex items-center justify-between">
         <div className="font-medium">🎯 选品上架</div>
         <button onClick={onClose} className="text-gray-400 hover:text-gray-700">✕</button>

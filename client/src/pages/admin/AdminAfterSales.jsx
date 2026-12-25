@@ -80,7 +80,7 @@ export default function AdminAfterSales() {
         ))}
       </div>
 
-      <div className="bg-white rounded-lg shadow border p-3 flex flex-wrap items-end gap-3">
+      <div className="bg-white rounded-lg shadow p-3 flex flex-wrap items-end gap-3">
         <div className="flex-1 min-w-[160px]">
           <label className="text-xs text-gray-500 block">店铺</label>
           <select className="field" value={shopFilter} onChange={e => setShopFilter(e.target.value)}>
@@ -424,7 +424,7 @@ function Detail({ id, onClose, onChanged }) {
             <div className="bg-orange-50 rounded p-4 space-y-3">
               <div className="font-medium text-orange-700">💰 退款给用户</div>
               <input className="field" type="number" step="0.01" placeholder={`退款金额(${t.pay_currency || 'CNY'}，按订单付款币种原路退回)`} value={refundAmount} onChange={e => setRefundAmount(e.target.value)} />
-              <button className="btn btn-warning w-full" onClick={doRefund}>退款到用户余额</button>
+              <button className="btn btn-primary w-full justify-center" onClick={doRefund}>退款到用户余额</button>
               {Number(t.refund_amount) > 0 && <div className="text-xs text-green-700">已退款: {fmtMoney(t.refund_currency || 'CNY', t.refund_amount)}</div>}
             </div>
           </div>

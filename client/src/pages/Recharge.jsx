@@ -63,9 +63,9 @@ export default function Recharge() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {WALLET_CURRENCIES.map(c => (
-          <div key={c} className={`${CARD_BG[c]} text-white rounded-xl p-4`}>
-            <div className="text-sm opacity-90">{CURRENCY_LABEL[c]}余额 ({c})</div>
-            <div className="text-2xl font-bold mt-1">{fmtMoney(c, balances[c])}</div>
+          <div key={c} className="bg-white rounded-xl shadow p-4">
+            <div className="flex items-center gap-2 text-sm text-gray-500"><span className={`w-2 h-2 rounded-full ${CARD_BG[c]}`} />{CURRENCY_LABEL[c]}余额 ({c})</div>
+            <div className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">{fmtMoney(c, balances[c])}</div>
           </div>
         ))}
       </div>
@@ -95,7 +95,7 @@ export default function Recharge() {
           <label className="block text-sm">备注（选填）
             <input className="field mt-1" value={form.note} onChange={set('note')} />
           </label>
-          <button className="btn btn-success w-full" disabled={busy} onClick={submit}>{busy ? '提交中…' : '提交充值申请'}</button>
+          <button className="btn btn-primary w-full justify-center" disabled={busy} onClick={submit}>{busy ? '提交中…' : '提交充值申请'}</button>
         </div>
 
         <div className="lg:col-span-3 bg-white rounded-xl shadow overflow-hidden">

@@ -64,7 +64,7 @@ export default function Dashboard() {
       </div>
 
       <div>
-        <h2 className="text-lg font-semibold mb-3 text-orange-600">📈 数据统计</h2>
+        <h2 className="text-lg font-semibold mb-3 text-gray-900">📈 数据统计</h2>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-white rounded-xl p-4 shadow">
             <div className="font-medium mb-2">订单状态分布</div>
@@ -94,11 +94,11 @@ function Stat({ title, value, bg, icon, to, badge, sub }) {
   const navigate = useNavigate();
   return (
     <div
-      className={`stat-card ${bg} ${to ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''}`}
+      className={`bg-white rounded-xl shadow p-6 flex items-center justify-between gap-4 ${to ? 'card-hover cursor-pointer' : ''}`}
       onClick={to ? () => navigate(to) : undefined}
     >
-      <div>
-        <div className="text-sm opacity-90 flex items-center gap-2">
+      <div className="min-w-0">
+        <div className="text-sm text-gray-500 flex items-center gap-2">
           {title}
           {badge > 0 && (
             <span className="inline-flex items-center justify-center bg-red-500 text-white text-xs font-bold rounded-full min-w-[18px] h-[18px] px-1 animate-pulse">
@@ -106,10 +106,10 @@ function Stat({ title, value, bg, icon, to, badge, sub }) {
             </span>
           )}
         </div>
-        <div className="text-3xl font-bold mt-1">{value}</div>
-        {sub && <div className="text-xs opacity-90 mt-1">{sub}</div>}
+        <div className="text-3xl font-bold text-gray-900 mt-1 tabular-nums">{value}</div>
+        {sub && <div className="text-xs text-gray-500 mt-1">{sub}</div>}
       </div>
-      <div className="text-4xl opacity-50">{icon}</div>
+      <div className={`w-12 h-12 shrink-0 rounded-[10px] ${bg} bg-opacity-10 flex items-center justify-center text-2xl`}>{icon}</div>
     </div>
   );
 }

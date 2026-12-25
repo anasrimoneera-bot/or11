@@ -18,6 +18,19 @@ body {
 
 @layer base {
   h1, h2 { letter-spacing: -0.02em; }
+  h1 { color: #0a2540; }
+
+  /* 表头：小号字 + 字距，读起来像标签而不是正文；:where 让各页的工具类仍可覆盖 */
+  :where(thead th) {
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #6b7c93;
+    white-space: nowrap;
+  }
+  :where(thead) { background-color: #f6f9fc; }
+  :where(tbody > tr) { transition: background-color 150ms ease-out; }
+  :where(tbody > tr:hover) { background-color: #f6f9fc; }
 }
 
 /* 放进 components 层，工具类（如 py-1 / w-auto / text-xs）才能覆盖这些默认值 */
@@ -35,10 +48,12 @@ body {
     @apply bg-brand text-white shadow-button hover:bg-brand-600 hover:-translate-y-0.5 hover:shadow-button-hover
       active:translate-y-0 active:shadow-pressed disabled:translate-y-0 disabled:hover:bg-brand disabled:shadow-none;
   }
-  .btn-success { @apply bg-green-600 hover:bg-green-700 text-white shadow-solid active:shadow-pressed; }
   .btn-danger { @apply bg-red-600 hover:bg-red-700 text-white shadow-solid active:shadow-pressed; }
-  .btn-warning { @apply bg-orange-500 hover:bg-orange-600 text-white shadow-solid active:shadow-pressed; }
-  .btn-ghost { @apply bg-gray-100 hover:bg-gray-200 text-gray-700; }
+  /* 次要操作统一白底：紫色只留给每屏的主操作 */
+  .btn-secondary, .btn-ghost, .btn-success, .btn-warning {
+    @apply bg-white text-gray-800 border border-gray-200 shadow-secondary hover:border-gray-300 hover:text-gray-900
+      hover:shadow-secondary-hover active:shadow-pressed-light;
+  }
 
   .field {
     @apply w-full bg-white border border-gray-300 rounded-lg px-3 py-2 transition duration-200

@@ -141,7 +141,7 @@ export default function Orders() {
         </div>
         <div className="flex justify-end gap-2">
           <button className="btn btn-ghost" onClick={reset}>↺ 重置</button>
-          <button className="btn btn-warning" onClick={load}>🔍 搜索</button>
+          <button className="btn btn-primary" onClick={load}>🔍 搜索</button>
         </div>
       </div>
 
@@ -543,9 +543,9 @@ function PayCurrencyModal({ order, onClose, onDone }) {
 
 function StatCard({ label, value, color, active, onClick }) {
   return (
-    <button onClick={onClick} className={`${color} text-white rounded-xl p-4 text-left ${active ? 'ring-4 ring-offset-2 ring-brand-300' : 'opacity-90 hover:opacity-100'}`}>
-      <div className="text-3xl font-bold">{value || 0}</div>
-      <div className="text-sm">{label}</div>
+    <button onClick={onClick} className={`card-hover bg-white rounded-xl shadow p-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${active ? 'ring-2 ring-brand' : ''}`}>
+      <div className="flex items-center gap-2 text-xs font-medium text-gray-500"><span className={`w-2 h-2 rounded-full ${color}`} />{label}</div>
+      <div className="text-2xl font-bold text-gray-900 mt-1 tabular-nums">{value || 0}</div>
     </button>
   );
 }

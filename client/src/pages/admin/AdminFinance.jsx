@@ -87,7 +87,7 @@ export default function AdminFinance() {
         )}
       </div>
 
-      <div className="bg-white rounded-xl shadow border overflow-x-auto hidden md:block">
+      <div className="bg-white rounded-xl shadow overflow-x-auto hidden md:block">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-gray-600">
             <tr>
