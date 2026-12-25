@@ -1,18 +1,11 @@
-import { Link, useLocation } from 'react-router-dom';
-
 // 定制手机壳专属页。商品资料（图片 / 名称）到位后填入 products：
 // { id, name, image_url }
 const products = [];
 
 export default function PhoneCases() {
-  const base = useLocation().pathname.startsWith('/admin') ? '/admin/catalog' : '/catalog';
-
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">📱 定制手机壳</h1>
-        <Link to={base} className="btn btn-ghost border text-sm">← 返回产品展示</Link>
-      </div>
+      <h1 className="text-2xl font-bold">📱 定制手机壳</h1>
 
       {products.length === 0 ? (
         <div className="bg-white rounded-xl shadow border p-10 text-center text-gray-400">

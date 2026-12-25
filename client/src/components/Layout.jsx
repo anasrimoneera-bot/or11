@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import RechargeAlert from './RechargeAlert.jsx';
 
@@ -8,7 +8,10 @@ const userMenu = [
   { to: '/orders', icon: '📋', label: '订单管理' },
   { to: '/after-sales', icon: '🔧', label: '售后工单' },
   { to: '/products', icon: '📦', label: '采购商品' },
-  { to: '/catalog', icon: '🛍️', label: '产品展示' },
+  { icon: '🛍️', label: '产品展示', children: [
+    { to: '/catalog', label: '亚马逊产品' },
+    { to: '/catalog/phone-cases', label: '定制手机壳' },
+  ] },
   { to: '/downloads', icon: '⬇️', label: 'AI工具安装包' },
   { to: '/recharge', icon: '💳', label: '余额充值' },
   { to: '/balance', icon: '💰', label: '我的余额记录' },
@@ -22,7 +25,10 @@ const adminMenu = [
   { to: '/admin/orders', icon: '📋', label: '订单管理', perm: 'orders' },
   { to: '/admin/aftersales', icon: '🔧', label: '售后管理', perm: 'aftersales' },
   { to: '/admin/purchase', icon: '🛒', label: '采购商品', perm: 'purchase' },
-  { to: '/admin/catalog', icon: '🛍️', label: '产品展示' },
+  { icon: '🛍️', label: '产品展示', children: [
+    { to: '/admin/catalog', label: '亚马逊产品' },
+    { to: '/admin/catalog/phone-cases', label: '定制手机壳' },
+  ] },
   { to: '/admin/downloads', icon: '⬇️', label: 'AI工具安装包', perm: 'downloads' },
   { to: '/admin/staff', icon: '🛡️', label: '管理员', ownerOnly: true },
   { to: '/admin/products', icon: '📦', label: '商品库存价格管理', perm: 'products' },
@@ -86,7 +92,9 @@ export default function Layout({ user, setUser }) {
           </div>
         </div>
         <nav className="flex-1 py-3 overflow-y-auto">
-          {menu.map(m => (
+          {menu.map(m => m.children ? (
+            <NavGroup key={m.label} group={m} pathname={location.pathname} />
+          ) : (
             <NavLink
               key={m.to}
               to={m.to}
@@ -140,6 +148,43 @@ export default function Layout({ user, setUser }) {
           </ErrorBoundary>
         </main>
       </div>
+    </div>
+  );
+}
+
+// 子页面路径互为前缀（/catalog 与 /catalog/phone-cases），取匹配最长的那个作为当前项
+function matchChild(children, pathname) {
+  return children
+    .filter(c => pathname === c.to || pathname.startsWith(c.to + '/'))
+    .sort((a, b) => b.to.length - a.to.length)[0] || null;
+}
+
+function NavGroup({ group, pathname }) {
+  const active = matchChild(group.children, pathname);
+  const [open, setOpen] = useState(!!active);
+  useEffect(() => { if (active) setOpen(true); }, [active?.to]);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        className={`w-full flex items-center gap-3 px-6 py-3 text-sm hover:bg-slate-800 ${active ? 'text-white' : 'text-gray-300'}`}
+      >
+        <span className="text-lg">{group.icon}</span>
+        <span className="flex-1 text-left">{group.label}</span>
+        <span className="text-xs text-gray-400">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && group.children.map(c => (
+        <Link
+          key={c.to}
+          to={c.to}
+          aria-current={c === active ? 'page' : undefined}
+          className={`block pl-14 pr-6 py-2.5 text-sm hover:bg-slate-800 ${c === active ? 'bg-orange-500 text-white' : 'text-gray-400'}`}
+        >
+          {c.label}
+        </Link>
+      ))}
     </div>
   );
 }
