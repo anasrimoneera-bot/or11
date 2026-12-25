@@ -8,7 +8,7 @@ export default function ProductLinks({ order, base, className = '' }) {
   if (!skus.length) return null;
   const cc = countryCode[order.country] || order.country;
   const to = (sku) => `${base}/${encodeURIComponent(cc)}/${encodeURIComponent(sku)}`;
-  const cls = `text-indigo-600 hover:underline whitespace-nowrap ${className}`;
+  const cls = `text-brand hover:underline whitespace-nowrap ${className}`;
   const newTab = { target: '_blank', rel: 'noopener noreferrer' };
   if (skus.length === 1) {
     return <Link to={to(skus[0])} {...newTab} className={cls} title={`查看商品 ${skus[0]} 详情`} onClick={e => e.stopPropagation()}>🛍️ 查看商品</Link>;

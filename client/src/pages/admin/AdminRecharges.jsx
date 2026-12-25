@@ -75,7 +75,7 @@ export default function AdminRecharges() {
                   <div className="font-mono">{r.txn_ref || '-'}</div>
                   {r.note && <div className="text-xs text-gray-500">{r.note}</div>}
                 </td>
-                <td className="px-3 py-2"><button className="text-blue-600 hover:underline" onClick={() => openReceipt(r.id)}>查看</button></td>
+                <td className="px-3 py-2"><button className="text-brand hover:underline" onClick={() => openReceipt(r.id)}>查看</button></td>
                 <td className="px-3 py-2">
                   <span className={`badge ${STATUS[r.status]?.[1] || 'bg-gray-100'}`}>{STATUS[r.status]?.[0] || r.status}</span>
                   {r.status !== 'pending' && <div className="text-xs text-gray-500 mt-0.5">{r.reviewer_name || ''} {r.reviewed_at || ''}{r.review_note ? ` · ${r.review_note}` : ''}</div>}

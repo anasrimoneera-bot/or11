@@ -195,7 +195,7 @@ function CreateWizard({ onClose, onCreated }) {
       <div className="max-w-4xl mx-auto bg-white rounded-xl shadow-2xl my-8">
         <div className="flex items-center justify-between px-6 py-4 border-b">
           <div className="flex items-center gap-2">
-            <button onClick={onClose} className="text-blue-600">←</button>
+            <button onClick={onClose} className="text-brand">←</button>
             <span className="text-xl font-bold">创建售后工单</span>
           </div>
           <button onClick={onClose} className="text-gray-400 text-xl">×</button>
@@ -218,7 +218,7 @@ function CreateWizard({ onClose, onCreated }) {
                     <button onClick={doSearch} className="btn btn-warning">搜索</button>
                   </div>
                   <div className="text-xs text-gray-500 mt-1">请输入订单号、品牌或国家名进行搜索，找到订单后点击"选择"按钮</div>
-                  <button className="text-sm text-blue-600 mt-2" onClick={() => setManual(true)}>找不到订单？手动填写历史订单 →</button>
+                  <button className="text-sm text-brand mt-2" onClick={() => setManual(true)}>找不到订单？手动填写历史订单 →</button>
                 </>
               )}
 
@@ -284,7 +284,7 @@ function CreateWizard({ onClose, onCreated }) {
                       <Info label="用户名" value={order.shop_name} />
                     </div>
                   )}
-                  <button className="text-xs text-blue-600 mt-3" onClick={() => setOrder(null)}>重新选择</button>
+                  <button className="text-xs text-brand mt-3" onClick={() => setOrder(null)}>重新选择</button>
                 </div>
               )}
 

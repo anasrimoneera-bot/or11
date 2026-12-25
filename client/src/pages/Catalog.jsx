@@ -308,7 +308,7 @@ export default function Catalog() {
           {!loading && data.rows.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
               {data.rows.map(p => (
-                <div key={p.code} className={`bg-white rounded-xl shadow border overflow-hidden flex flex-col ${selected.has(p.code) ? 'ring-2 ring-blue-500' : ''}`}>
+                <div key={p.code} className={`card-hover bg-white rounded-xl shadow border overflow-hidden flex flex-col ${selected.has(p.code) ? 'ring-2 ring-brand' : ''}`}>
                   <Link to={`${base}/${code}/${encodeURIComponent(p.code)}`} className="relative aspect-square bg-gray-50 block" title="查看商品详情">
                     {p.image_url
                       ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />
@@ -329,7 +329,7 @@ export default function Catalog() {
                       SKU: {p.code}
                     </div>
                     <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.name || ''}>{p.name || '—'}</div>
-                    <div className="mt-auto text-lg font-semibold text-blue-700">{sym}{p.price.toFixed(2)}</div>
+                    <div className="mt-auto text-lg font-semibold text-gray-900">{sym}{p.price.toFixed(2)}</div>
                   </div>
                 </div>
               ))}
@@ -386,7 +386,7 @@ function CatNode({ node, depth, selected, expanded, onToggle, onPick, onEditZh }
 
 function CatItem({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null }) {
   return (
-    <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-blue-50 text-blue-700 font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
+    <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-brand-50 text-brand font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
       style={{ paddingLeft: 4 + depth * 14 }}>
       <button type="button" onClick={onArrow} disabled={!arrow}
         className="w-5 h-7 shrink-0 text-gray-400 hover:text-gray-700 disabled:cursor-default">{arrow}</button>
@@ -572,7 +572,7 @@ function ShelfPanel({ onClose }) {
                 {rows.map(r => (
                   <tr key={r.id} className="border-t">
                     <td className="py-1 font-mono">
-                      <button className="hover:text-blue-600" title="复制" onClick={() => copy(r.pick_code)}>{r.pick_code}</button>
+                      <button className="hover:text-brand" title="复制" onClick={() => copy(r.pick_code)}>{r.pick_code}</button>
                     </td>
                     <td>{r.name || '—'}</td>
                     <td>{r.country}</td>

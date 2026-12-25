@@ -71,7 +71,7 @@ export default function AdminStaff() {
             </div>
             <div className="flex gap-3 text-xs">
               <button onClick={() => setPermUser(s)} className="text-emerald-600 hover:underline">权限</button>
-              <button onClick={() => setResetUser(s)} className="text-blue-600 hover:underline">重置密码</button>
+              <button onClick={() => setResetUser(s)} className="text-brand hover:underline">重置密码</button>
               <button onClick={() => del(s)} className="text-red-500 hover:underline">删除</button>
             </div>
           </div>
@@ -111,7 +111,7 @@ export default function AdminStaff() {
                 <td className="px-3 py-2 text-xs">{s.created_at}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   <button onClick={() => setPermUser(s)} className="text-emerald-600 text-xs mr-3 hover:underline">权限</button>
-                  <button onClick={() => setResetUser(s)} className="text-blue-600 text-xs mr-3 hover:underline">重置密码</button>
+                  <button onClick={() => setResetUser(s)} className="text-brand text-xs mr-3 hover:underline">重置密码</button>
                   <button onClick={() => del(s)} className="text-red-500 text-xs hover:underline">删除</button>
                 </td>
               </tr>

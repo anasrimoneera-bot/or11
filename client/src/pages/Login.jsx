@@ -36,18 +36,18 @@ export default function Login({ onLogin }) {
 
   return (
     <div
-      className="min-h-screen flex flex-col lg:flex-row relative overflow-hidden"
-      style={{ background: 'radial-gradient(ellipse at top left, #4f2a8a 0%, #1f1247 45%, #0a0a23 100%)' }}
+      className="min-h-screen flex flex-col lg:flex-row relative overflow-hidden bg-navy"
+      style={{ backgroundImage: 'radial-gradient(ellipse at top left, rgba(99,91,255,0.35) 0%, transparent 55%), radial-gradient(ellipse at bottom right, rgba(0,212,255,0.12) 0%, transparent 50%)' }}
     >
-      <StarsLayer />
+      <GridLayer />
 
       {/* 左侧品牌介绍区 */}
       <div className="hidden lg:flex flex-col justify-center px-14 xl:px-20 flex-1 text-white relative z-10 max-w-3xl">
         <div className="flex items-center gap-4 mb-8">
-          <img src="/logo.png" alt="" className="w-16 h-16 shrink-0 rounded-2xl shadow-lg" />
-          <div className="text-4xl font-bold tracking-wide">B2BSXLJ</div>
+          <img src="/logo.png" alt="" className="w-16 h-16 shrink-0 rounded-xl shadow-lg" />
+          <div className="text-4xl font-bold tracking-tight">B2BSXLJ</div>
         </div>
-        <p className="text-purple-200/90 leading-relaxed mb-10 text-base max-w-xl">
+        <p className="text-gray-300 leading-relaxed mb-10 text-base max-w-xl">
           B2BSXLJ分销订单管理系统是专业的全球仓储分销解决方案提供商，拥有 50 多个海外仓储点，服务覆盖全球主要市场。我们致力于为跨境电商企业和分销商提供高效、可靠的仓储管理、订单处理、物流跟踪等一站式服务，帮助您降低运营成本，提升业务效率，拓展全球市场。
         </p>
         <div className="grid grid-cols-2 gap-4 max-w-xl">
@@ -60,14 +60,14 @@ export default function Login({ onLogin }) {
 
       {/* 右侧登录卡 */}
       <div className="flex-1 flex items-center justify-center p-6 relative z-10">
-        <form onSubmit={submit} className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-8 lg:p-10">
+        <form onSubmit={submit} className="bg-white rounded-xl shadow-2xl w-full max-w-md p-8 lg:p-10">
           {/* 移动端小 Logo */}
           <div className="lg:hidden flex items-center justify-center gap-2 mb-4">
             <img src="/logo.png" alt="" className="w-9 h-9 shrink-0 rounded-lg" />
             <span className="font-bold">B2BSXLJ</span>
           </div>
 
-          <h2 className="text-2xl font-bold text-center text-gray-800">用户登录</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-center text-gray-900">用户登录</h2>
           <p className="text-sm text-gray-400 text-center mt-1 mb-6">请输入您的账户信息</p>
 
           {err && <div className="bg-red-50 border border-red-200 text-red-600 text-sm p-2.5 rounded-lg mb-4">{err}</div>}
@@ -76,7 +76,7 @@ export default function Login({ onLogin }) {
             <span className="text-gray-400">👤</span> 用户名/邮箱
           </label>
           <input
-            className="w-full px-4 py-3 mb-4 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-orange-400 focus:ring-2 focus:ring-orange-100 outline-none transition"
+            className="w-full px-4 py-3 mb-4 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none transition"
             value={username}
             onChange={e => setUsername(e.target.value)}
             placeholder="请输入用户名"
@@ -88,7 +88,7 @@ export default function Login({ onLogin }) {
           </label>
           <input
             type="password"
-            className="w-full px-4 py-3 mb-6 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-orange-400 focus:ring-2 focus:ring-orange-100 outline-none transition"
+            className="w-full px-4 py-3 mb-6 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none transition"
             value={password}
             onChange={e => setPassword(e.target.value)}
             placeholder="请输入密码"
@@ -98,13 +98,13 @@ export default function Login({ onLogin }) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-lg bg-gradient-to-r from-orange-400 to-orange-500 hover:from-orange-500 hover:to-orange-600 text-white font-medium shadow-md transition disabled:opacity-60"
+            className="btn btn-primary w-full justify-center py-3 disabled:opacity-60"
           >
             {loading ? '登录中...' : '→ 立即登录'}
           </button>
 
           <div className="text-center mt-4">
-            <button type="button" onClick={() => setShowReset(true)} className="text-xs text-gray-400 hover:text-orange-500 transition">
+            <button type="button" onClick={() => setShowReset(true)} className="text-xs text-gray-400 hover:text-brand transition">
               忘记密码（仅管理员）
             </button>
           </div>
@@ -152,8 +152,8 @@ function BossResetModal({ initialUsername, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
+    <div className="fixed inset-0 bg-navy/60 z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm p-6">
         <div className="flex justify-between items-center mb-1">
           <div className="font-bold text-lg">🔑 密码找回</div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
@@ -165,7 +165,7 @@ function BossResetModal({ initialUsername, onClose }) {
 
         <label className="block text-sm text-gray-600 mb-1">用户名</label>
         <input
-          className="w-full px-3 py-2 mb-3 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-orange-400 outline-none"
+          className="w-full px-3 py-2 mb-3 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none"
           value={username}
           onChange={e => setUsername(e.target.value)}
           disabled={step === 2}
@@ -175,7 +175,7 @@ function BossResetModal({ initialUsername, onClose }) {
           <>
             <label className="block text-sm text-gray-600 mb-1">邮箱验证码</label>
             <input
-              className="w-full px-3 py-2 mb-3 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-orange-400 outline-none"
+              className="w-full px-3 py-2 mb-3 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none"
               value={code}
               onChange={e => setCode(e.target.value)}
               placeholder="6 位数字"
@@ -184,7 +184,7 @@ function BossResetModal({ initialUsername, onClose }) {
             <label className="block text-sm text-gray-600 mb-1">新密码</label>
             <input
               type="password"
-              className="w-full px-3 py-2 mb-3 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-orange-400 outline-none"
+              className="w-full px-3 py-2 mb-3 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none"
               value={newPassword}
               onChange={e => setNewPassword(e.target.value)}
               placeholder="至少6位"
@@ -202,7 +202,7 @@ function BossResetModal({ initialUsername, onClose }) {
           <button
             onClick={step === 1 ? sendCode : confirm}
             disabled={busy}
-            className="flex-1 py-2.5 rounded-lg bg-gradient-to-r from-orange-400 to-orange-500 hover:from-orange-500 hover:to-orange-600 text-white text-sm font-medium disabled:opacity-60"
+            className="btn btn-primary flex-1 justify-center py-2.5 text-sm disabled:opacity-60"
           >
             {busy ? '处理中...' : (step === 1 ? '发送验证码' : '✓ 重置密码')}
           </button>
@@ -214,30 +214,24 @@ function BossResetModal({ initialUsername, onClose }) {
 
 function StatBlock({ value, label }) {
   return (
-    <div className="bg-white/10 backdrop-blur-sm border border-white/10 rounded-xl px-6 py-5 hover:bg-white/15 transition">
-      <div className="text-3xl font-bold text-orange-300">{value}</div>
-      <div className="text-sm text-purple-200/80 mt-1">{label}</div>
+    <div className="bg-white/5 border border-white/10 rounded-xl px-6 py-5 hover:bg-white/10 transition">
+      <div className="text-3xl font-bold tracking-tight text-white">{value}</div>
+      <div className="text-xs font-medium tracking-wide text-gray-400 mt-1">{label}</div>
     </div>
   );
 }
 
-// 简易星点背景层，纯 CSS 不依赖图片
-function StarsLayer() {
+// 40px 网格底纹，纯 CSS 不依赖图片
+function GridLayer() {
   return (
     <div
       aria-hidden
-      className="absolute inset-0 pointer-events-none opacity-60"
+      className="absolute inset-0 pointer-events-none opacity-40"
       style={{
-        backgroundImage: `
-          radial-gradient(1px 1px at 20% 30%, rgba(255,255,255,0.9), transparent 50%),
-          radial-gradient(1px 1px at 70% 20%, rgba(255,255,255,0.7), transparent 50%),
-          radial-gradient(1.5px 1.5px at 40% 70%, rgba(255,255,255,0.85), transparent 50%),
-          radial-gradient(1px 1px at 85% 60%, rgba(255,255,255,0.6), transparent 50%),
-          radial-gradient(1.5px 1.5px at 15% 85%, rgba(255,255,255,0.7), transparent 50%),
-          radial-gradient(1px 1px at 55% 45%, rgba(255,255,255,0.5), transparent 50%),
-          radial-gradient(1px 1px at 90% 90%, rgba(255,255,255,0.8), transparent 50%),
-          radial-gradient(1.5px 1.5px at 30% 15%, rgba(255,255,255,0.6), transparent 50%)
-        `,
+        backgroundImage: 'linear-gradient(rgba(122,115,255,0.18) 1px, transparent 1px), linear-gradient(90deg, rgba(122,115,255,0.18) 1px, transparent 1px)',
+        backgroundSize: '40px 40px',
+        maskImage: 'linear-gradient(to bottom, #000 40%, transparent)',
+        WebkitMaskImage: 'linear-gradient(to bottom, #000 40%, transparent)',
       }}
     />
   );

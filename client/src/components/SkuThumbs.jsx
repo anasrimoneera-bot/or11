@@ -18,7 +18,7 @@ export default function SkuThumbs({ order, size = 'w-12 h-12', max = 3 }) {
           </button>
         ))}
         {imgs.length > max && (
-          <button type="button" onClick={() => setOpen(max)} className="text-xs text-gray-500 hover:text-blue-600">+{imgs.length - max}</button>
+          <button type="button" onClick={() => setOpen(max)} className="text-xs text-gray-500 hover:text-brand">+{imgs.length - max}</button>
         )}
       </span>
       {open != null && <Lightbox imgs={imgs} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />}

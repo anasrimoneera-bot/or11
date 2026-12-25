@@ -105,7 +105,7 @@ export default function Balance() {
                   <td className="px-3 py-2 text-right">{fmtMoney(r.currency, r.balance_after)} <span className="text-xs text-gray-400">{r.currency}</span></td>
                   <td className="px-3 py-2">{r.description}</td>
                   <td className="px-3 py-2 font-mono">
-                    {r.related_order ? <button className="text-blue-600 hover:underline">{r.related_order}</button> : '-'}
+                    {r.related_order ? <button className="text-brand hover:underline">{r.related_order}</button> : '-'}
                   </td>
                 </tr>
               ))}

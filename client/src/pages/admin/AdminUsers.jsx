@@ -66,8 +66,8 @@ export default function AdminUsers() {
               <span className="text-gray-400">{(u.created_at || '').slice(0, 10)}</span>
             </div>
             <div className="flex gap-3 text-xs">
-              {isOwner && <button onClick={() => setBalanceUser(u)} className="text-blue-600 hover:underline">充值/扣款</button>}
-              {isOwner && <button onClick={() => setExpiryUser(u)} className="text-indigo-600 hover:underline">有效期</button>}
+              {isOwner && <button onClick={() => setBalanceUser(u)} className="text-brand hover:underline">充值/扣款</button>}
+              {isOwner && <button onClick={() => setExpiryUser(u)} className="text-brand hover:underline">有效期</button>}
               <button onClick={() => setEditUser(u)} className="text-gray-700 hover:underline">编辑</button>
               {isOwner && (
                 <button onClick={async () => {
@@ -115,8 +115,8 @@ export default function AdminUsers() {
                 <td className="px-3 py-2 text-xs whitespace-nowrap">{markupCell(u)}</td>
                 <td className="px-3 py-2 text-xs">{u.created_at}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  {isOwner && <button onClick={() => setBalanceUser(u)} className="text-blue-600 text-xs mr-2 hover:underline">充值/扣款</button>}
-                  {isOwner && <button onClick={() => setExpiryUser(u)} className="text-indigo-600 text-xs mr-2 hover:underline">有效期</button>}
+                  {isOwner && <button onClick={() => setBalanceUser(u)} className="text-brand text-xs mr-2 hover:underline">充值/扣款</button>}
+                  {isOwner && <button onClick={() => setExpiryUser(u)} className="text-brand text-xs mr-2 hover:underline">有效期</button>}
                   <button onClick={() => setEditUser(u)} className="text-gray-600 text-xs mr-2 hover:underline">编辑</button>
                   {isOwner && (
                     <button
@@ -234,7 +234,7 @@ function UserMarkupCell({ u, isOwner, onToggle, onEdit }) {
         className={`px-2 py-0.5 rounded-full border text-xs ${u.user_markup_enabled ? 'bg-green-50 text-green-700 border-green-300' : 'bg-gray-50 text-gray-500 border-gray-300'}`}
       >{u.user_markup_enabled ? '已开启' : '已关闭'}</button>
       <span className={u.user_markup_set ? 'text-gray-700' : 'text-gray-400'}>{pctText}</span>
-      {isOwner && <button type="button" onClick={onEdit} className="text-indigo-600 hover:underline">设置</button>}
+      {isOwner && <button type="button" onClick={onEdit} className="text-brand hover:underline">设置</button>}
     </span>
   );
 }

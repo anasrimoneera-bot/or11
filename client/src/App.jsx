@@ -47,7 +47,7 @@ const PhoneCases = lazyWithRetry(() => import('./pages/PhoneCases.jsx'));
 // 居中铺满主区域的加载占位，懒加载 chunk 下载时显示，避免视觉白屏
 const PageLoader = () => (
   <div className="flex flex-col items-center justify-center py-24 text-gray-400 gap-3">
-    <svg className="animate-spin h-8 w-8 text-blue-500" viewBox="0 0 24 24" fill="none">
+    <svg className="animate-spin h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none">
       <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" className="opacity-25" />
       <path d="M4 12a8 8 0 018-8" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
     </svg>

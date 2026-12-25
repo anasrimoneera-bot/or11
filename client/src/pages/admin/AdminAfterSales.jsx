@@ -74,7 +74,7 @@ export default function AdminAfterSales() {
 
       <div className="flex gap-2 flex-wrap">
         {['all', 'pending', 'processing', 'waiting_refund', 'completed', 'cancelled'].map(s => (
-          <button key={s} onClick={() => setStatusFilter(s)} className={`px-3 py-1 rounded text-sm ${statusFilter === s ? 'bg-orange-500 text-white' : 'bg-white border'}`}>
+          <button key={s} onClick={() => setStatusFilter(s)} className={`px-3 py-1 rounded-md text-sm border ${statusFilter === s ? 'bg-brand border-brand text-white shadow-button' : 'bg-white'}`}>
             {s === 'all' ? '全部' : statusLabel[s]}
           </button>
         ))}

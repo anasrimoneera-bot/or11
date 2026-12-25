@@ -301,7 +301,7 @@ function MasterCard({ country, status, isOwner, onChange }) {
       <div className="flex justify-between items-center">
         <div className="font-medium text-sm">📑 {country}</div>
         {isOwner && status?.available && (
-          <span onClick={download} className="text-xs text-blue-600 hover:underline cursor-pointer" title="下载源文件">⬇️</span>
+          <span onClick={download} className="text-xs text-brand hover:underline cursor-pointer" title="下载源文件">⬇️</span>
         )}
       </div>
       <div className="text-xs text-gray-500 mt-1 min-h-[28px]">
@@ -444,7 +444,7 @@ function CountryUploadCard({ country, status, account, active, onClick, onUpload
         {status?.source === 'upload' && status?.uploaded_at && (
           <span
             onClick={downloadSource}
-            className="text-xs text-blue-600 hover:underline"
+            className="text-xs text-brand hover:underline"
             title="下载上次上传的源文件"
           >⬇️ 源文件</span>
         )}

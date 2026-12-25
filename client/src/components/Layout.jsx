@@ -67,11 +67,11 @@ export default function Layout({ user, setUser }) {
   }, [drawerOpen]);
 
   return (
-    <div className="flex h-screen bg-gray-100">
+    <div className="flex h-screen bg-haze">
       {/* 移动端抽屉打开时的半透明遮罩；点击关闭 */}
       {drawerOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-30 md:hidden"
+          className="fixed inset-0 bg-navy/60 z-30 md:hidden"
           onClick={() => setDrawerOpen(false)}
           aria-hidden
         />
@@ -79,12 +79,12 @@ export default function Layout({ user, setUser }) {
 
       <aside
         className={`
-          fixed md:static inset-y-0 left-0 z-40 w-60 bg-slate-900 text-white flex flex-col
+          fixed md:static inset-y-0 left-0 z-40 w-60 bg-navy text-white flex flex-col
           transform transition-transform duration-200 ease-out
           ${drawerOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0
         `}
       >
-        <div className="px-6 py-5 border-b border-slate-800 flex items-center gap-3">
+        <div className="px-6 py-5 border-b border-white/10 flex items-center gap-3">
           <img src="/logo.png" alt="" className="w-10 h-10 shrink-0 rounded-lg" />
           <div className="min-w-0">
             <div className="font-semibold tracking-wide truncate">B2BSXLJ</div>
@@ -100,7 +100,7 @@ export default function Layout({ user, setUser }) {
               to={m.to}
               end={m.to === '/admin'}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-6 py-3 text-sm hover:bg-slate-800 ${isActive ? 'bg-orange-500 text-white' : 'text-gray-300'}`
+                `flex items-center gap-3 mx-3 px-3 py-2.5 my-0.5 rounded-lg text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${isActive ? 'bg-brand text-white shadow-button' : 'text-gray-300 hover:bg-white/5 hover:text-white'}`
               }
             >
               <span className="text-lg">{m.icon}</span>
@@ -108,7 +108,7 @@ export default function Layout({ user, setUser }) {
             </NavLink>
           ))}
         </nav>
-        <button onClick={logout} className="mx-4 mb-4 mt-2 py-2 rounded-md bg-slate-800 hover:bg-slate-700 text-sm">
+        <button onClick={logout} className="mx-4 mb-4 mt-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-sm text-gray-300 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
           ⎋ 退出登录
         </button>
       </aside>
@@ -142,7 +142,7 @@ export default function Layout({ user, setUser }) {
           </div>
         </header>
         {user?.is_owner && <RechargeAlert />}
-        <main className="flex-1 overflow-y-auto p-3 md:p-6">
+        <main className="grid-backdrop flex-1 overflow-y-auto p-3 md:p-6">
           <ErrorBoundary key={location.pathname}>
             <Outlet />
           </ErrorBoundary>
@@ -169,7 +169,7 @@ function NavGroup({ group, pathname }) {
         type="button"
         onClick={() => setOpen(v => !v)}
         aria-expanded={open}
-        className={`w-full flex items-center gap-3 px-6 py-3 text-sm hover:bg-slate-800 ${active ? 'text-white' : 'text-gray-300'}`}
+        className={`w-[calc(100%-1.5rem)] flex items-center gap-3 mx-3 px-3 py-2.5 my-0.5 rounded-lg text-sm transition-colors hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${active ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
         <span className="text-lg">{group.icon}</span>
         <span className="flex-1 text-left">{group.label}</span>
@@ -180,7 +180,7 @@ function NavGroup({ group, pathname }) {
           key={c.to}
           to={c.to}
           aria-current={c === active ? 'page' : undefined}
-          className={`block pl-14 pr-6 py-2.5 text-sm hover:bg-slate-800 ${c === active ? 'bg-orange-500 text-white' : 'text-gray-400'}`}
+          className={`block mx-3 pl-11 pr-3 py-2 my-0.5 rounded-lg text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${c === active ? 'bg-brand text-white shadow-button' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
         >
           {c.label}
         </Link>
