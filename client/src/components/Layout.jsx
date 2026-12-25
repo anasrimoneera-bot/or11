@@ -2,41 +2,39 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import RechargeAlert from './RechargeAlert.jsx';
-import NavIcon from './NavIcon.jsx';
-
 const userMenu = [
-  { to: '/dashboard', icon: 'dashboard', label: '仪表板' },
-  { to: '/orders', icon: 'orders', label: '订单管理' },
-  { to: '/after-sales', icon: 'wrench', label: '售后工单' },
-  { to: '/products', icon: 'cart', label: '采购商品' },
-  { icon: 'bag', label: '产品展示', children: [
+  { to: '/dashboard', label: '仪表板' },
+  { to: '/orders', label: '订单管理' },
+  { to: '/after-sales', label: '售后工单' },
+  { to: '/products', label: '采购商品' },
+  { label: '产品展示', children: [
     { to: '/catalog', label: '亚马逊产品' },
     { to: '/catalog/phone-cases', label: '定制手机壳' },
   ] },
-  { to: '/downloads', icon: 'download', label: 'AI工具安装包' },
-  { to: '/recharge', icon: 'card', label: '余额充值' },
-  { to: '/balance', icon: 'wallet', label: '我的余额记录' },
-  { to: '/accounts', icon: 'users', label: '账户管理' },
-  { to: '/profile', icon: 'user', label: '个人资料' },
+  { to: '/downloads', label: 'AI工具安装包' },
+  { to: '/recharge', label: '余额充值' },
+  { to: '/balance', label: '我的余额记录' },
+  { to: '/accounts', label: '账户管理' },
+  { to: '/profile', label: '个人资料' },
 ];
 
 const adminMenu = [
-  { to: '/admin', icon: 'home', label: '管理控制台' },
-  { to: '/admin/users', icon: 'users', label: '用户管理', perm: 'users' },
-  { to: '/admin/orders', icon: 'orders', label: '订单管理', perm: 'orders' },
-  { to: '/admin/aftersales', icon: 'wrench', label: '售后管理', perm: 'aftersales' },
-  { to: '/admin/purchase', icon: 'cart', label: '采购商品', perm: 'purchase' },
-  { icon: 'bag', label: '产品展示', children: [
+  { to: '/admin', label: '管理控制台' },
+  { to: '/admin/users', label: '用户管理', perm: 'users' },
+  { to: '/admin/orders', label: '订单管理', perm: 'orders' },
+  { to: '/admin/aftersales', label: '售后管理', perm: 'aftersales' },
+  { to: '/admin/purchase', label: '采购商品', perm: 'purchase' },
+  { label: '产品展示', children: [
     { to: '/admin/catalog', label: '亚马逊产品' },
     { to: '/admin/catalog/phone-cases', label: '定制手机壳' },
   ] },
-  { to: '/admin/downloads', icon: 'download', label: 'AI工具安装包', perm: 'downloads' },
-  { to: '/admin/staff', icon: 'shield', label: '管理员', ownerOnly: true },
-  { to: '/admin/products', icon: 'package', label: '商品库存价格管理', perm: 'products' },
-  { to: '/admin/finance', icon: 'banknote', label: '财务管理', perm: 'finance' },
-  { to: '/admin/recharges', icon: 'fileCheck', label: '充值审核', ownerOnly: true },
-  { to: '/admin/settings', icon: 'settings', label: '系统设置', perm: 'settings' },
-  { to: '/profile', icon: 'user', label: '个人资料' },
+  { to: '/admin/downloads', label: 'AI工具安装包', perm: 'downloads' },
+  { to: '/admin/staff', label: '管理员', ownerOnly: true },
+  { to: '/admin/products', label: '商品库存价格管理', perm: 'products' },
+  { to: '/admin/finance', label: '财务管理', perm: 'finance' },
+  { to: '/admin/recharges', label: '充值审核', ownerOnly: true },
+  { to: '/admin/settings', label: '系统设置', perm: 'settings' },
+  { to: '/profile', label: '个人资料' },
 ];
 
 const itemBase = 'flex items-center gap-3 mx-3 px-3 py-2 my-0.5 rounded-lg text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40';
@@ -104,20 +102,14 @@ export default function Layout({ user, setUser }) {
               key={m.to}
               to={m.to}
               end={m.to === '/admin'}
-              className={({ isActive }) => `group ${itemBase} ${isActive ? itemActive : itemIdle}`}
+              className={({ isActive }) => `${itemBase} ${isActive ? itemActive : itemIdle}`}
             >
-              {({ isActive }) => (
-                <>
-                  <span className={isActive ? 'text-brand' : 'text-gray-400 group-hover:text-gray-600'}><NavIcon name={m.icon} /></span>
-                  <span className="truncate">{m.label}</span>
-                </>
-              )}
+              <span className="truncate">{m.label}</span>
             </NavLink>
           ))}
         </nav>
         <div className="border-t border-gray-200 py-3">
-          <button onClick={logout} className={`group w-[calc(100%-1.5rem)] ${itemBase} ${itemIdle}`}>
-            <span className="text-gray-400 group-hover:text-gray-600"><NavIcon name="logout" /></span>
+          <button onClick={logout} className={`w-[calc(100%-1.5rem)] ${itemBase} ${itemIdle}`}>
             <span>退出登录</span>
           </button>
         </div>
@@ -179,14 +171,16 @@ function NavGroup({ group, pathname }) {
         type="button"
         onClick={() => setOpen(v => !v)}
         aria-expanded={open}
-        className={`group w-[calc(100%-1.5rem)] ${itemBase} ${active ? 'text-gray-900 hover:bg-gray-100' : itemIdle}`}
+        className={`w-[calc(100%-1.5rem)] ${itemBase} ${active ? 'text-gray-900 hover:bg-gray-100' : itemIdle}`}
       >
-        <span className={active ? 'text-brand' : 'text-gray-400 group-hover:text-gray-600'}><NavIcon name={group.icon} /></span>
         <span className="flex-1 text-left truncate">{group.label}</span>
-        <span className={`text-gray-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}><NavIcon name="chevron" className="w-4 h-4" /></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+          className={`w-4 h-4 shrink-0 text-gray-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
       </button>
       {open && (
-        <div className="ml-[1.9rem] mr-3 pl-3 border-l border-gray-200">
+        <div className="ml-6 mr-3 pl-2 border-l border-gray-200">
           {group.children.map(c => (
             <Link
               key={c.to}
