@@ -1,0 +1,31 @@
+// 实木家具专属页。商品资料（图片 / 名称）到位后填入 products：
+// { id, name, image_url }
+const products = [];
+
+export default function SolidWoodFurniture() {
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-bold">🪵 实木家具</h1>
+
+      {products.length === 0 ? (
+        <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
+          <div className="text-5xl mb-3">🪑</div>
+          <div>实木家具产品资料准备中，图片和名称上线后在此展示</div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+          {products.map(p => (
+            <div key={p.id} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col">
+              <div className="aspect-square bg-gray-50">
+                {p.image_url
+                  ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" />
+                  : <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">🪑</div>}
+              </div>
+              <div className="p-3 text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.name || ''}>{p.name || '—'}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -657,7 +657,6 @@ router.put('/orders/:id/assign', (req, res) => {
   if (!targetId) return res.status(400).json({ error: '请选择用户' });
   const target = db.prepare('SELECT id, username, display_name, is_admin FROM users WHERE id = ?').get(targetId);
   if (!target) return res.status(404).json({ error: '目标用户不存在' });
-  if (target.is_admin) return res.status(400).json({ error: '不能把订单分配给管理员账号，请选分销商' });
   const order = db.prepare('SELECT id, order_no, user_id FROM purchase_orders WHERE id = ?').get(req.params.id);
   if (!order) return res.status(404).json({ error: '订单不存在' });
   const oldUser = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(order.user_id);

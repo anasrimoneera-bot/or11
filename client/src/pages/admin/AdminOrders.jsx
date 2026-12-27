@@ -69,6 +69,13 @@ export default function AdminOrders() {
   const isOwner = !!me?.is_owner;
   // 成本相关列：BOSS 始终可见；管理员需 BOSS 在「管理员」页授予「查看真实采购价/加价」
   const canSeeCost = isOwner || (me?.permissions || []).includes('cost_view');
+  // 成本列可临时隐藏（如需要给别人看屏幕时），偏好记在本机浏览器
+  const [costHidden, setCostHidden] = useState(() => localStorage.getItem('adminOrders.hideCost') === '1');
+  const toggleCostHidden = () => setCostHidden(v => {
+    localStorage.setItem('adminOrders.hideCost', v ? '0' : '1');
+    return !v;
+  });
+  const showCost = canSeeCost && !costHidden;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const noFilter = filters.status === 'all' && !filters.q && !filters.start && !filters.end && !filters.country && !filters.user_id;
 
@@ -324,6 +331,12 @@ export default function AdminOrders() {
           </select>
           <input className="field py-1 text-sm flex-1 min-w-[10rem] sm:max-w-xs" placeholder="搜索订单号/用户/店铺" value={filters.q} onChange={e => setFilters({ ...filters, q: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') doSearch(); }} />
           <button onClick={doSearch} className="btn btn-primary text-sm py-1.5 shrink-0">搜索</button>
+          {canSeeCost && (
+            <button onClick={toggleCostHidden} aria-pressed={costHidden} className="btn btn-secondary text-sm py-1.5 shrink-0 md:ml-auto"
+              title="真实(原币)、加价%、PayPal汇率、真实采购价(¥)、差价利润(¥) 五列">
+              {costHidden ? '显示成本列' : '隐藏成本列'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -403,7 +416,7 @@ export default function AdminOrders() {
               <th className="px-3 py-2 text-right" title="按各订单站点币种显示：亚马逊金额 − 采购(原币)">利润(本币)</th>
               <th className="px-3 py-2 text-right" title="按订单锁定汇率（无锁定则用当前系统汇率）换算">利润 (¥)</th>
               <th className="px-3 py-2 text-right" title="成本利润率 = 人民币利润 / 人民币采购价">成本利润率</th>
-              {canSeeCost && <Suspense fallback={<><th /><th /><th /><th /><th /></>}><OwnerCols kind="h" /></Suspense>}
+              {showCost && <Suspense fallback={<><th /><th /><th /><th /><th /></>}><OwnerCols kind="h" /></Suspense>}
               <th className="px-3 py-2 text-left">供应商 ID</th>
               <th className="px-3 py-2 text-left" title="供应商同步回来的承运人，BOSS/管理员可编辑">承运人</th>
               <th className="px-3 py-2 text-left">跟踪号</th>
@@ -486,7 +499,7 @@ export default function AdminOrders() {
                     title="成本利润率 = 人民币利润 / 人民币采购价">
                   {(!canComputeCny || purchaseCny <= 0) ? '—' : `${(profitCny / purchaseCny) >= 0 ? '+' : ''}${((profitCny / purchaseCny) * 100).toFixed(2)}%`}
                 </td>
-                {canSeeCost && <Suspense fallback={<><td /><td /><td /><td /><td /></>}><OwnerCols kind="c" order={o} onChanged={load} isOwner={isOwner} sym={amazonSym(o.country)} /></Suspense>}
+                {showCost && <Suspense fallback={<><td /><td /><td /><td /><td /></>}><OwnerCols kind="c" order={o} onChanged={load} isOwner={isOwner} sym={amazonSym(o.country)} /></Suspense>}
                 <td className="px-3 py-2 text-xs font-mono">{o.dropxl_order_id || '-'}</td>
                 <td className="px-3 py-2 text-xs">
                   <TrackingCell order={o} field="shipping_carrier" placeholder="如 FedEx / DPD" onSave={async (v) => { await api.put(`/admin/orders/${o.id}`, { shipping_carrier: v }); load(); }} />
@@ -524,7 +537,7 @@ export default function AdminOrders() {
                 </td>
               </tr>
             );})}
-            {rows.length === 0 && <tr><td colSpan={canSeeCost ? 19 : 14} className="p-6 text-center text-gray-400">
+            {rows.length === 0 && <tr><td colSpan={showCost ? 19 : 14} className="p-6 text-center text-gray-400">
               {noFilter ? '请先在上方选择具体状态查看订单' : '暂无订单'}
             </td></tr>}
           </tbody>
@@ -581,7 +594,7 @@ export default function AdminOrders() {
                       title="本页合计：总人民币利润 / 总人民币采购价">
                     {t.purchaseCny <= 0 ? '—' : `${(t.profitCny / t.purchaseCny) >= 0 ? '+' : ''}${((t.profitCny / t.purchaseCny) * 100).toFixed(2)}%`}
                   </td>
-                  {canSeeCost && <>
+                  {showCost && <>
                     <td className={`px-3 py-2.5 text-right whitespace-nowrap ${rowSym ? 'text-red-600' : 'text-gray-400'}`}
                         title={rowSym ? '' : '本页含多种站点币种，无法直接合计，请看真实采购价(¥)合计'}>
                       {rowSym ? `${rowSym}${t.realUsd.toFixed(2)}` : '—'}
@@ -996,7 +1009,7 @@ function AssignOrderModal({ order, onClose, onDone }) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.get('/admin/users').then(r => setUsers(r.data || []));
+    api.get('/admin/users', { params: { include_admins: 1 } }).then(r => setUsers(r.data || []));
   }, []);
 
   const filtered = users.filter(u => {
@@ -1008,7 +1021,7 @@ function AssignOrderModal({ order, onClose, onDone }) {
   });
 
   const save = async () => {
-    if (!selected) return alert('请先选一个分销商');
+    if (!selected) return alert('请先选一个用户');
     if (selected === order.user_id) return alert('该订单当前已经属于这个用户，无需改动');
     if (!confirm(`确认把订单 ${order.order_no} 的归属改为该用户？\n改完后会出现在该用户的订单管理列表里。`)) return;
     setSaving(true);
@@ -1061,6 +1074,7 @@ function AssignOrderModal({ order, onClose, onDone }) {
                 <div className="text-sm">
                   <b>{u.display_name || u.username}</b>
                   <span className="text-gray-400 ml-2 text-xs font-mono">@{u.username}</span>
+                  {u.is_admin ? <span className="badge bg-purple-100 text-purple-700 text-xs ml-2">管理员</span> : null}
                   {u.id === order.user_id && <span className="ml-2 text-xs text-blue-600">(当前归属)</span>}
                 </div>
                 {(u.email || u.company) && (
