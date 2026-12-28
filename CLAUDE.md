@@ -107,7 +107,8 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - `/product-images` 是**公开静态目录**（亚马逊要能抓图），不存在的文件直接 404，不落到前端页面。`data/` 在 gitignore 里，部署 `git reset --hard` 不会删图片，但换服务器要一起搬。
 - `POST /api/solidwood/image-links`（不用登录）：AI 工具生成销售总表时按 SKU 查完整图片地址（`SITE_URL`，默认 erp.b2bsxlj.com）。
 - ZIP 用 `yauzl` 读，`decodeStrings:false`：供应商的 ZIP 带「/」根目录条目，yauzl 自带校验会整包拒收；文件只取最后一段名字写入，不会写到别的目录。
-- `price` = CSV 的 Dropship price（原价，只在服务端用）。页面卡片跟亚马逊产品页一样：国家码 / 库存角标、SKU、标题、价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)（复用 `catalog.js` 导出的 `priceFactor` / `toPrice`），可「只看有库存」。不能下单，没有勾选 / 选品码。
+- `price` = CSV 的 Dropship price（原价，只在服务端用）。页面卡片跟亚马逊产品页一样：国家码 / 库存角标、SKU、标题、价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)（复用 `catalog.js` 导出的 `priceFactor` / `toPrice`），可「只看有库存（N）」，每页 50 个（前端分页，整国一次返回）。不能下单。
+- 随机选品生成选品码（同亚马逊产品页的「🎲 随机选 N 个 → 🎯 生成选品码」）：`POST /api/shelf/selections` 带 `source: 'solidwood'`，`shelf.js` 用 `solidwoodScope` 代替 `buildScope`，只从**有图片**的产品里抽（没主图上不了架），可带搜索词 / 只看有库存。AI 工具「ERP选品上架」填这个码，从本国家单独的高端实木家具销售总表里取这些 SKU。
 - 导入 CSV 时原样存一份 `data/solidwood/<US|UK>.csv`。AI 工具服务端（`/home/bw_server/app.py`，只读打开 erp.db）：`/api/solidwood_csv` 把它交给 AI 工具生成每个国家单独的高端实木家具销售总表，参与「ERP选品上架」随机选品（只选有图片的）；`/api/inventory_price_xlsx`（库存价格表）同一个加价因子追加高端实木家具的行，一键改价照样改。改 `solidwood_products` 列名 / `data/solidwood` 路径要同步改那边。
 
 ### 用户单独加价（`server/userMarkup.js`）

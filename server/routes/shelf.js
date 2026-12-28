@@ -53,19 +53,33 @@ router.post('/sync-key/reset', authRequired, (req, res) => {
   res.json({ key });
 });
 
+// 高端实木家具（source = 'solidwood'）：从它自己的产品表选，只要有图片的（没主图上不了架）。
+// 返回与 buildScope 相同形状的 { key, from, fromArgs }，下面的勾选 / 随机共用。
+function solidwoodScope(country, f) {
+  let from = 'FROM solidwood_products p JOIN solidwood_images i ON i.sku = p.sku WHERE p.country = ?';
+  const fromArgs = [country];
+  if (f.inStock) from += ' AND p.stock > 0';
+  if (f.q) {
+    from += ' AND (instr(lower(p.sku), lower(?)) > 0 OR instr(lower(p.title), lower(?)) > 0)';
+    fromArgs.push(f.q, f.q);
+  }
+  return { key: 'p.sku', from, fromArgs };
+}
+
 // 生成选品码：skus = 手动勾选的 SKU；filters = 「选中整个分类」的筛选条件（服务端展开）
 router.post('/selections', authRequired, (req, res) => {
   const country = resolveCountry(req.body?.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
   if (!PICK_COUNTRIES.includes(country)) return res.status(400).json({ error: `选品码只支持 ${PICK_COUNTRIES.join(' / ')}` });
   const owner = shelfOwner(req.user).id;
+  const scope = req.body?.source === 'solidwood' ? solidwoodScope : buildScope;
   const set = new Set();
   const manual = Array.isArray(req.body?.skus) ? req.body.skus.map(s => String(s).trim()).filter(Boolean) : [];
   if (manual.length > MAX_SKUS) return res.status(400).json({ error: `一次最多 ${MAX_SKUS} 个 SKU` });
 
   // 手动勾选的：只收本国家可售范围里的（与产品展示一致）
   if (manual.length) {
-    const sc = buildScope(country, {});
+    const sc = scope(country, {});
     for (let i = 0; i < manual.length; i += 500) {
       const chunk = manual.slice(i, i + 500);
       db.prepare(`SELECT ${sc.key} AS code ${sc.from} AND ${sc.key} IN (${chunk.map(() => '?').join(',')})`)
@@ -75,7 +89,7 @@ router.post('/selections', authRequired, (req, res) => {
   const filters = Array.isArray(req.body?.filters) ? req.body.filters.slice(0, 50) : [];
   for (const f of filters) {
     const store = String(f.store || '').trim();
-    const sc = buildScope(country, {
+    const sc = scope(country, {
       q: String(f.q || '').trim(),
       category: f.category === undefined || f.category === null ? null : String(f.category),
       inStock: !!f.in_stock, userId: owner, store, unlisted: !!store && !!f.unlisted,

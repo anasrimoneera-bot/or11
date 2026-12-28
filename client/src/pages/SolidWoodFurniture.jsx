@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../api';
 
-// 高端实木家具：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品
+// 高端实木家具：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品、随机选品生成选品码
 const COUNTRIES = ['美国', '英国'];
+const PAGE_SIZE = 50;
 
 export default function SolidWoodFurniture() {
   const [isAdmin, setIsAdmin] = useState(false);
@@ -14,6 +15,11 @@ export default function SolidWoodFurniture() {
   const [inStock, setInStock] = useState(false);
   const [gallery, setGallery] = useState(null);
   const [reload, setReload] = useState(0);
+  const [page, setPage] = useState(0);
+  // 随机选品：{ n, q, in_stock, label }，生成选品码时由服务端从这个范围里抽（只抽有图片的）
+  const [random, setRandom] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const [pickResult, setPickResult] = useState(null);
 
   useEffect(() => { api.get('/auth/me').then(r => setIsAdmin(!!r.data?.is_admin)).catch(() => {}); }, []);
   useEffect(() => {
@@ -23,12 +29,49 @@ export default function SolidWoodFurniture() {
       .finally(() => setLoading(false));
   }, [country, reload]);
 
+  useEffect(() => { setPage(0); }, [country, q, onlyMissing, inStock]);
+  useEffect(() => { setRandom(null); }, [country]);
+
   const rows = useMemo(() => {
     const k = q.trim().toLowerCase();
     return data.rows.filter(p => (!onlyMissing || !p.images.length) && (!inStock || p.stock > 0)
       && (!k || p.sku.toLowerCase().includes(k) || (p.title || '').toLowerCase().includes(k)));
   }, [data.rows, q, onlyMissing, inStock]);
   const missing = data.rows.filter(p => !p.images.length).length;
+  const inStockCount = data.rows.filter(p => p.stock > 0).length;
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const cur = Math.min(page, pages - 1);
+  const pageRows = rows.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE);
+  const goPage = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
+
+  // 当前范围（搜索 / 只看有库存）里有图片的产品才能随机选：没主图上不了架
+  const scopeLabel = [inStock && '有库存', q.trim() && `搜索「${q.trim()}」`].filter(Boolean).join(' · ') || '全部产品';
+  const pool = rows.filter(p => p.images.length).length;
+  const addRandom = () => {
+    if (!pool) return alert('当前范围里没有有图片的产品（没主图不能上架）');
+    const v = prompt(`从当前范围（${scopeLabel}，有图片的 ${pool} 个）随机选几个？`, String(Math.min(100, pool)));
+    if (v === null) return;
+    const n = Math.floor(Number(v));
+    if (!(n > 0)) return alert('请输入大于 0 的整数');
+    setRandom({ n: Math.min(n, pool), q: q.trim(), in_stock: inStock, label: scopeLabel });
+  };
+  const makePick = async () => {
+    const name = prompt('给这批选品起个名字（可留空）：', `高端实木家具 ${random.label}`);
+    if (name === null) return;
+    setPicking(true);
+    try {
+      const { data: r } = await api.post('/shelf/selections', {
+        country, name, source: 'solidwood',
+        filters: [{ q: random.q, in_stock: random.in_stock, random: random.n }],
+      });
+      setPickResult(r);
+      setRandom(null);
+    } catch (e) {
+      alert(e.response?.data?.error || '生成选品码失败');
+    } finally {
+      setPicking(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -44,7 +87,7 @@ export default function SolidWoodFurniture() {
           })}
         </select>
         <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap cursor-pointer">
-          <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> 只看有库存
+          <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> 只看有库存（{inStockCount}）
         </label>
         {isAdmin && (
           <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap">
@@ -52,6 +95,26 @@ export default function SolidWoodFurniture() {
             只看缺图（{missing}）
           </label>
         )}
+      </div>
+
+      {/* 随机选品 → 选品码，交给 AI 工具「ERP选品上架」 */}
+      <div className="bg-white rounded-xl border px-3 py-2 flex items-center gap-3 flex-wrap text-sm">
+        <button onClick={addRandom} disabled={!pool} className="btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50"
+          title="从当前筛选下有图片的产品里随机选指定数量（生成选品码时抽取）">
+          🎲 随机选 N 个
+        </button>
+        {random && (
+          <>
+            <span className="text-xs bg-blue-50 text-blue-700 rounded px-2 py-0.5">
+              {random.label} · 随机 {random.n} 个
+              <button className="ml-1 text-gray-400 hover:text-red-600" onClick={() => setRandom(null)}>×</button>
+            </span>
+            <button onClick={makePick} disabled={picking} className="btn btn-primary text-xs py-1 px-2 disabled:opacity-50">
+              🎯 {picking ? '生成中…' : '生成选品码'}
+            </button>
+          </>
+        )}
+        <span className="ml-auto text-xs text-gray-500">共 {rows.length} 个，每页 {PAGE_SIZE} 个</span>
       </div>
 
       {loading ? (
@@ -63,7 +126,7 @@ export default function SolidWoodFurniture() {
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-          {rows.map(p => (
+          {pageRows.map(p => (
             <div key={p.sku} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col">
               <button type="button" className="aspect-square bg-gray-50 relative" disabled={!p.images.length}
                 onClick={() => setGallery(p)}>
@@ -89,7 +152,36 @@ export default function SolidWoodFurniture() {
           ))}
         </div>
       )}
+      {!loading && pages > 1 && (
+        <div className="flex items-center justify-center gap-2 text-sm">
+          <button className="btn btn-ghost border py-1" disabled={cur === 0} onClick={() => goPage(cur - 1)}>上一页</button>
+          <span>{cur + 1} / {pages}</span>
+          <button className="btn btn-ghost border py-1" disabled={cur + 1 >= pages} onClick={() => goPage(cur + 1)}>下一页</button>
+        </div>
+      )}
       {gallery && <Gallery p={gallery} onClose={() => setGallery(null)} />}
+      {pickResult && <PickResult r={pickResult} onClose={() => setPickResult(null)} />}
+    </div>
+  );
+}
+
+function PickResult({ r, onClose }) {
+  const copy = () => navigator.clipboard?.writeText(r.pick_code)
+    .then(() => alert('已复制'), () => prompt('复制下面的选品码：', r.pick_code));
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-sm space-y-3" onClick={e => e.stopPropagation()}>
+        <div className="font-bold">🎯 选品码已生成</div>
+        <div className="text-3xl font-mono tracking-widest text-center text-blue-700 select-all">{r.pick_code}</div>
+        <div className="text-sm text-gray-600">
+          {r.country} · {r.sku_count} 个 SKU。在 AI 工具「AI 指令 → ERP选品上架」的「选品码」里填这个码；
+          店铺里已上架的会自动跳过。最后一次使用后 7 天内有效。
+        </div>
+        <div className="flex gap-2 justify-end">
+          <button className="btn btn-primary" onClick={copy}>复制</button>
+          <button className="btn btn-ghost border" onClick={onClose}>关闭</button>
+        </div>
+      </div>
     </div>
   );
 }
