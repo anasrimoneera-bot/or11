@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../api';
 
-// 实木家具（供应商 Artisan Furniture）：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品
+// 高端实木家具：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品
 const COUNTRIES = ['美国', '英国'];
 
 export default function SolidWoodFurniture() {
@@ -18,7 +18,7 @@ export default function SolidWoodFurniture() {
   useEffect(() => { api.get('/auth/me').then(r => setIsAdmin(!!r.data?.is_admin)).catch(() => {}); }, []);
   useEffect(() => {
     setLoading(true);
-    api.get('/artisan/products', { params: { country } })
+    api.get('/solidwood/products', { params: { country } })
       .then(r => setData(r.data)).catch(() => setData({ rows: [], countries: [], image_skus: 0 }))
       .finally(() => setLoading(false));
   }, [country, reload]);
@@ -105,14 +105,14 @@ function UploadPanel({ country, onDone }) {
     setBusy(kind); setMsg(null);
     try {
       if (kind === 'zip') {
-        const { data } = await api.post('/artisan/admin/images', fd, {
+        const { data } = await api.post('/solidwood/admin/images', fd, {
           onUploadProgress: e => e.total && setMsg({ ok: true, text: `上传中 ${Math.round(e.loaded / e.total * 100)}%…` }),
         });
         const imgs = data.skus.reduce((s, x) => s + x.count, 0);
         const errs = data.errors.map(e => `${e.zip}：${e.error}`);
         setMsg({ ok: !errs.length, text: `已保存 ${data.skus.length} 个 SKU 的图片（${imgs} 张）${errs.length ? `；失败 ${errs.length} 个：${errs.join('；')}` : ''}` });
       } else {
-        const { data } = await api.post(`/artisan/admin/products/${encodeURIComponent(country)}`, fd);
+        const { data } = await api.post(`/solidwood/admin/products/${encodeURIComponent(country)}`, fd);
         setMsg({ ok: true, text: `${data.country}：已导入 ${data.count} 个产品（${data.with_images} 个已有图片）` });
       }
       onDone();

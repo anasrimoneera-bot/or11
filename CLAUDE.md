@@ -100,14 +100,15 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - 工单订单匹配：不管谁提交，都按订单号在**系统全部订单**里匹配（`order_no` 全局唯一）。找到 → 国家取订单的，工单归属**下单用户**（管理员代提时选了别的用户也改归下单用户，返回 `reassigned` 提示）；分销商提交别人的订单直接拒绝（「该订单不属于你的账户」）。找不到（历史单）→ 管理员必须选归属用户 + 国家，分销商必须选国家。工单详情里管理员可补填 / 改正国家（`PUT /api/admin/aftersales/:id` 带 `country`），没国家的旧工单（如 #137）在这里补。管理员侧（工单列表/详情、一键发供应商、IMAP 收信匹配）关联订单只按 `order_no`，不再要求订单和工单同一用户，所以旧工单（订单在别的用户名下）也能显示供应商ID / 店铺；`db.js` 启动时按订单号给没国家的旧工单补国家（只补空的）。分销商侧仍按自己名下的订单查。
 
 
-### 高端实木家具 / Artisan Furniture（`server/artisan.js` + `routes/artisan.js` + `pages/SolidWoodFurniture.jsx`）
-- 第二个供应商，和 DropXL **完全分开**：产品在 `artisan_products(country, sku, price…)`，图片在 `artisan_images(sku, files JSON)`，不碰 `dropxl_products` / 总表。国家只有美国、英国。
-- 管理员 / BOSS（`adminRequired`）在「高端实木家具」页：① 上传图片 ZIP（可多个，最大 500MB）：**一个 ZIP = 一个 SKU，SKU 只取 ZIP 文件名**（`ASB 274.zip` → ASB274，`IN1830 (1).zip` → IN1830；文件名不是「字母+数字」开头的拒收），ZIP 里图片叫什么都行，按文件名末尾数字排序后改名 `<SKU>-1.jpg`、`<SKU>-2.jpg`…；只收 jpg/png，每 SKU 最多 10 张；同 SKU 再传整组替换，一次上传里同 SKU 两个 ZIP 用后一个并提示。解到 `data/product-images/artisan/<SKU>/`。② 导入某国供应商 CSV：整国替换 `artisan_products`；价格列是 £ / $ 跟所选国家对不上就拒绝。CSV 编码会变（UTF-8 / GBK），`decodeCsv` 自动判。
+### 高端实木家具（`server/solidwood.js` + `routes/solidwood.js` + `pages/SolidWoodFurniture.jsx`）
+- **供应商名字不能出现在任何地方**（页面、提示、文件名、图片地址、接口路径、表名、注释、提交说明），一律叫「高端实木家具」/ `solidwood`。
+- 第二个供应商，和 DropXL **完全分开**：产品在 `solidwood_products(country, sku, price…)`，图片在 `solidwood_images(sku, files JSON)`，不碰 `dropxl_products` / 总表。国家只有美国、英国。
+- 管理员 / BOSS（`adminRequired`）在「高端实木家具」页：① 上传图片 ZIP（可多个，最大 500MB）：**一个 ZIP = 一个 SKU，SKU 只取 ZIP 文件名**（`ASB 274.zip` → ASB274，`IN1830 (1).zip` → IN1830；文件名不是「字母+数字」开头的拒收），ZIP 里图片叫什么都行，按文件名末尾数字排序后改名 `<SKU>-1.jpg`、`<SKU>-2.jpg`…；只收 jpg/png，每 SKU 最多 10 张；同 SKU 再传整组替换，一次上传里同 SKU 两个 ZIP 用后一个并提示。解到 `data/product-images/solidwood/<SKU>/`。② 导入某国供应商 CSV：整国替换 `solidwood_products`；价格列是 £ / $ 跟所选国家对不上就拒绝。CSV 编码会变（UTF-8 / GBK），`decodeCsv` 自动判。
 - `/product-images` 是**公开静态目录**（亚马逊要能抓图），不存在的文件直接 404，不落到前端页面。`data/` 在 gitignore 里，部署 `git reset --hard` 不会删图片，但换服务器要一起搬。
-- `POST /api/artisan/image-links`（不用登录）：AI 工具 tool17 生成销售总表时按 SKU 查完整图片地址（`SITE_URL`，默认 erp.b2bsxlj.com）。
+- `POST /api/solidwood/image-links`（不用登录）：AI 工具生成销售总表时按 SKU 查完整图片地址（`SITE_URL`，默认 erp.b2bsxlj.com）。
 - ZIP 用 `yauzl` 读，`decodeStrings:false`：供应商的 ZIP 带「/」根目录条目，yauzl 自带校验会整包拒收；文件只取最后一段名字写入，不会写到别的目录。
 - `price` = CSV 的 Dropship price（原价，只在服务端用）。页面卡片跟亚马逊产品页一样：国家码 / 库存角标、SKU、标题、价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)（复用 `catalog.js` 导出的 `priceFactor` / `toPrice`），可「只看有库存」。不能下单，没有勾选 / 选品码。
-- 导入 CSV 时原样存一份 `data/artisan/<US|UK>.csv`。AI 工具服务端（`/home/bw_server/app.py`，只读打开 erp.db）：`/api/artisan_csv` 把它交给 AI 工具转成销售总表并入「ERP选品上架」随机选品（只选有图片的）；`/api/inventory_price_xlsx`（库存价格表）同一个加价因子追加 Artisan 行，一键改价照样改。改 `artisan_products` 列名 / `data/artisan` 路径要同步改那边。
+- 导入 CSV 时原样存一份 `data/solidwood/<US|UK>.csv`。AI 工具服务端（`/home/bw_server/app.py`，只读打开 erp.db）：`/api/solidwood_csv` 把它交给 AI 工具生成每个国家单独的高端实木家具销售总表，参与「ERP选品上架」随机选品（只选有图片的）；`/api/inventory_price_xlsx`（库存价格表）同一个加价因子追加高端实木家具的行，一键改价照样改。改 `solidwood_products` 列名 / `data/solidwood` 路径要同步改那边。
 
 ### 用户单独加价（`server/userMarkup.js`）
 - 分销商价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)。`users.user_markup_pct`（NULL = 没设）只有 BOSS 能设（`PUT /api/admin/users/:id/markup`，ownerRequired）；`users.user_markup_enabled` 管理员可开关（`PUT /api/admin/users/:id/markup-enabled`），没设 % 不能开，清除 % 会顺带关掉。旧的 `users.markup_pct`（DEFAULT 30）从没用过，不要复用。

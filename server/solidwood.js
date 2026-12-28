@@ -1,17 +1,18 @@
-// Artisan Furniture（实木家具供应商）：图片 ZIP 解压 + 供应商 CSV 解析。
+// 高端实木家具供应商：图片 ZIP 解压 + 供应商 CSV 解析。
 // 供应商表里没有图片链接，图片每个 SKU 一个 ZIP，ZIP 文件名就是 SKU（IN1830.zip），
-// 解到 data/product-images/artisan/<SKU>/，由 index.js 以 /product-images 公开（亚马逊要能抓到）。
+// 解到 data/product-images/solidwood/<SKU>/，由 index.js 以 /product-images 公开（亚马逊要能抓到）。
+// 供应商名字不能出现在任何地方（页面、提示、文件名、图片地址、接口路径）。
 const fs = require('fs');
 const path = require('path');
 const yauzl = require('yauzl');
 const XLSX = require('xlsx');
 
 const IMAGE_ROOT = path.join(__dirname, '..', 'data', 'product-images');
-const ARTISAN_DIR = path.join(IMAGE_ROOT, 'artisan');
+const IMAGE_DIR = path.join(IMAGE_ROOT, 'solidwood');
 const TMP_DIR = path.join(__dirname, '..', 'data', 'uploads-tmp');
 // 最近一次导入的供应商 CSV 原样存一份（<US|UK>.csv），AI 工具服务端读它生成销售总表
-const CSV_DIR = path.join(__dirname, '..', 'data', 'artisan');
-for (const d of [ARTISAN_DIR, TMP_DIR, CSV_DIR]) if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+const CSV_DIR = path.join(__dirname, '..', 'data', 'solidwood');
+for (const d of [IMAGE_DIR, TMP_DIR, CSV_DIR]) if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png']);
 const MAX_IMAGES = 10;
@@ -66,8 +67,8 @@ function extractZip(zipPath, dir) {
 // 图片按顺序改名成 <SKU>-1.jpg、<SKU>-2.jpg …，最多 10 张。
 // files = multer 落盘的文件；返回 { skus: [{ sku, count }], errors: [{ zip, error }] }。
 async function saveZipUploads(files, username, db) {
-  const stageDir = path.join(ARTISAN_DIR, `.stage-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  const upsert = db.prepare(`INSERT INTO artisan_images (sku, files, uploaded_by, updated_at)
+  const stageDir = path.join(IMAGE_DIR, `.stage-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const upsert = db.prepare(`INSERT INTO solidwood_images (sku, files, uploaded_by, updated_at)
     VALUES (?, ?, ?, ?) ON CONFLICT(sku) DO UPDATE SET files = excluded.files,
     uploaded_by = excluded.uploaded_by, updated_at = excluded.updated_at`);
   const now = new Date().toISOString();
@@ -84,7 +85,7 @@ async function saveZipUploads(files, username, db) {
           .sort((a, b) => a.order - b.order || a.orig.localeCompare(b.orig)).slice(0, MAX_IMAGES);
         if (!items.length) { errors.push({ zip: f.originalname, error: 'ZIP 里没有 jpg / png 图片' }); continue; }
         const names = items.map((x, k) => `${sku}-${k + 1}${x.ext}`);
-        const finalDir = path.join(ARTISAN_DIR, sku);
+        const finalDir = path.join(IMAGE_DIR, sku);
         fs.rmSync(finalDir, { recursive: true, force: true });
         fs.mkdirSync(finalDir);
         items.forEach((x, k) => fs.renameSync(path.join(dir, x.tmp), path.join(finalDir, names[k])));
@@ -107,7 +108,7 @@ async function saveZipUploads(files, username, db) {
 function imageUrls(sku, filesJson, absolute = false) {
   let names = [];
   try { names = JSON.parse(filesJson || '[]'); } catch { names = []; }
-  const base = `${absolute ? SITE_URL : ''}/product-images/artisan/${encodeURIComponent(sku)}`;
+  const base = `${absolute ? SITE_URL : ''}/product-images/solidwood/${encodeURIComponent(sku)}`;
   return names.map(n => `${base}/${encodeURIComponent(n)}`);
 }
 
@@ -122,7 +123,7 @@ function decodeCsv(buf) {
   return new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, '');
 }
 
-// 供应商导出时就丢掉、变成 ? 的字符（源文件里就是问号）；与 AI 工具 artisan_import.fix_lost_chars 一致
+// 供应商导出时就丢掉、变成 ? 的字符（源文件里就是问号）；与 AI 工具 solidwood_import.fix_lost_chars 一致
 function fixLostChars(s) {
   return s
     .replace(/(\d\s?(?:cm|mm|in)?)\s\?{1,2}\s(?=[A-Za-z]?\d)/g, '$1 × ')
@@ -135,14 +136,25 @@ function fixLostChars(s) {
     .trim();
 }
 
+// 供应商名字也是个英文单词，它自己的标题 / 描述里常写：换成普通词，页面上不出现供应商名字。
+// 与 AI 工具 solidwood_import.scrub_supplier_name 一致。拆开写：源码里也不出现这个词。
+const W = 'arti' + 'san';
+const NAME_WORDS = [[`${W}[- ]made`, 'handcrafted'], [`${W}al`, 'handcrafted'], [`${W}s`, 'craftsmen'], [W, 'craftsman']]
+  .map(([p, rep]) => [new RegExp(`\\b${p}\\b`, 'gi'), rep]);
+function scrubSupplierName(s) {
+  return NAME_WORDS.reduce((t, [re, rep]) =>
+    t.replace(re, m => (m[0] === m[0].toUpperCase() ? rep[0].toUpperCase() + rep.slice(1) : rep)), s)
+    .replace(/\b([Aa])n (?=(?:[Hh]andcrafted|[Cc]raftsm[ae]n)\b)/g, '$1 ');
+}
+
 // 返回 { currency: '£' | '$' | '', rows: [{ sku, title, stock, description }] }
-function parseArtisanCsv(buf) {
+function parseSupplierCsv(buf) {
   const wb = XLSX.read(decodeCsv(buf), { type: 'string', raw: true });
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false });
   const head = (rows[0] || []).map(h => String(h).replace(/\s+/g, ' ').trim().toLowerCase());
   const at = name => head.indexOf(name);
   const iSku = at('sku'), iTitle = at('title'), iStock = at('stock'), iDesc = at('short description');
-  if (iSku < 0 || iTitle < 0) throw new Error('不像 Artisan 供应商表（找不到 Sku / Title 列）');
+  if (iSku < 0 || iTitle < 0) throw new Error('不像高端实木家具供应商表（找不到 Sku / Title 列）');
   const priceHead = head.find(h => h.startsWith('dropship price')) || '';
   const currency = priceHead.includes('£') ? '£' : priceHead.includes('$') ? '$' : '';
   const iPrice = priceHead ? head.indexOf(priceHead) : -1;
@@ -152,9 +164,9 @@ function parseArtisanCsv(buf) {
     if (!sku) continue;
     out.set(sku, {
       sku,
-      title: fixLostChars(String(r[iTitle] || '')),
+      title: scrubSupplierName(fixLostChars(String(r[iTitle] || ''))),
       stock: parseInt(String(iStock >= 0 ? r[iStock] : '').trim(), 10) || 0,
-      description: iDesc >= 0 ? fixLostChars(String(r[iDesc] || '')) : '',
+      description: iDesc >= 0 ? scrubSupplierName(fixLostChars(String(r[iDesc] || ''))) : '',
       price: iPrice >= 0 ? (parseFloat(String(r[iPrice]).replace(/[^\d.]/g, '')) || null) : null,
     });
   }
@@ -168,4 +180,4 @@ function saveSourceCsv(code, buf) {
   fs.renameSync(tmp, dest);
 }
 
-module.exports = { IMAGE_ROOT, TMP_DIR, saveZipUploads, imageUrls, parseArtisanCsv, saveSourceCsv };
+module.exports = { IMAGE_ROOT, TMP_DIR, saveZipUploads, imageUrls, parseSupplierCsv, saveSourceCsv };

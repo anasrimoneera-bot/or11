@@ -1,9 +1,9 @@
-// Artisan Furniture（实木家具）：产品展示 + 管理员上传图片 ZIP / 供应商 CSV + AI 工具查图片地址
+// 高端实木家具：产品展示 + 管理员上传图片 ZIP / 供应商 CSV + AI 工具查图片地址
 const express = require('express');
 const multer = require('multer');
 const db = require('../db');
 const { authRequired, adminRequired } = require('../middleware/auth');
-const { TMP_DIR, saveZipUploads, imageUrls, parseArtisanCsv, saveSourceCsv } = require('../artisan');
+const { TMP_DIR, saveZipUploads, imageUrls, parseSupplierCsv, saveSourceCsv } = require('../solidwood');
 const { priceFactor, toPrice } = require('./catalog');
 
 const router = express.Router();
@@ -14,7 +14,7 @@ const CODE = { 美国: 'US', 英国: 'UK' };
 const zipUpload = multer({
   storage: multer.diskStorage({
     destination: TMP_DIR,
-    filename: (req, file, cb) => cb(null, `artisan-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`),
+    filename: (req, file, cb) => cb(null, `solidwood-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`),
   }),
   limits: { fileSize: 500 * 1024 * 1024, files: 500 },
   fileFilter: (req, file, cb) => cb(null, /\.zip$/i.test(file.originalname)),
@@ -32,10 +32,10 @@ function withUpload(mw) {
 // 产品展示（所有登录用户）。表很小（每国几百行），整国返回，前端自己筛。
 router.get('/products', authRequired, (req, res) => {
   const country = COUNTRIES.includes(req.query.country) ? req.query.country : COUNTRIES[0];
-  const rows = db.prepare(`SELECT p.sku, p.title, p.stock, p.price, i.files FROM artisan_products p
-    LEFT JOIN artisan_images i ON i.sku = p.sku WHERE p.country = ? ORDER BY p.sku`).all(country);
+  const rows = db.prepare(`SELECT p.sku, p.title, p.stock, p.price, i.files FROM solidwood_products p
+    LEFT JOIN solidwood_images i ON i.sku = p.sku WHERE p.country = ? ORDER BY p.sku`).all(country);
   const counts = Object.fromEntries(db.prepare(
-    'SELECT country, COUNT(*) AS n FROM artisan_products GROUP BY country').all().map(r => [r.country, r.n]));
+    'SELECT country, COUNT(*) AS n FROM solidwood_products GROUP BY country').all().map(r => [r.country, r.n]));
   // 与亚马逊产品页同一个算法：原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)，只返回最终价
   const factor = priceFactor(country, req.user.id);
   res.json({
@@ -43,7 +43,7 @@ router.get('/products', authRequired, (req, res) => {
     code: CODE[country],
     currency: CURRENCY[country],
     countries: COUNTRIES.map(c => ({ country: c, count: counts[c] || 0 })),
-    image_skus: db.prepare('SELECT COUNT(*) AS n FROM artisan_images').get().n,
+    image_skus: db.prepare('SELECT COUNT(*) AS n FROM solidwood_images').get().n,
     rows: rows.map(r => ({
       sku: r.sku, title: r.title, stock: r.stock, images: imageUrls(r.sku, r.files),
       price: r.price ? toPrice(r.price, factor) : null,
@@ -63,26 +63,26 @@ router.post('/admin/images', authRequired, adminRequired, withUpload(zipUpload.a
   }
 });
 
-// 上传某国供应商 CSV（管理员 / BOSS）：整国替换，只动 artisan_products
+// 上传某国供应商 CSV（管理员 / BOSS）：整国替换，只动 solidwood_products
 router.post('/admin/products/:country', authRequired, adminRequired, withUpload(csvUpload.single('file')), (req, res) => {
   const country = req.params.country;
   if (!COUNTRIES.includes(country)) return res.status(400).json({ error: `只支持：${COUNTRIES.join(' / ')}` });
   if (!req.file) return res.status(400).json({ error: '请选择 CSV 文件' });
   let parsed;
-  try { parsed = parseArtisanCsv(req.file.buffer); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { parsed = parseSupplierCsv(req.file.buffer); } catch (e) { return res.status(400).json({ error: e.message }); }
   if (parsed.currency && parsed.currency !== CURRENCY[country]) {
     return res.status(400).json({ error: `这份表的价格是 ${parsed.currency}，不像${country}的表，请确认国家` });
   }
   if (!parsed.rows.length) return res.status(400).json({ error: '表里没有产品' });
   const now = new Date().toISOString();
-  const ins = db.prepare(`INSERT INTO artisan_products (country, sku, title, stock, description, price, updated_at)
+  const ins = db.prepare(`INSERT INTO solidwood_products (country, sku, title, stock, description, price, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`);
   db.transaction(() => {
-    db.prepare('DELETE FROM artisan_products WHERE country = ?').run(country);
+    db.prepare('DELETE FROM solidwood_products WHERE country = ?').run(country);
     for (const r of parsed.rows) ins.run(country, r.sku, r.title, r.stock, r.description, r.price, now);
   })();
   saveSourceCsv(CODE[country], req.file.buffer);
-  const withImg = db.prepare(`SELECT COUNT(*) AS n FROM artisan_products p JOIN artisan_images i ON i.sku = p.sku
+  const withImg = db.prepare(`SELECT COUNT(*) AS n FROM solidwood_products p JOIN solidwood_images i ON i.sku = p.sku
     WHERE p.country = ?`).get(country).n;
   res.json({ ok: true, country, count: parsed.rows.length, with_images: withImg });
 });
@@ -91,7 +91,7 @@ router.post('/admin/products/:country', authRequired, adminRequired, withUpload(
 router.post('/image-links', (req, res) => {
   const skus = Array.isArray(req.body?.skus) ? req.body.skus : [];
   if (skus.length > 5000) return res.status(400).json({ error: '一次最多 5000 个 SKU' });
-  const get = db.prepare('SELECT files FROM artisan_images WHERE sku = ?');
+  const get = db.prepare('SELECT files FROM solidwood_images WHERE sku = ?');
   const images = {};
   for (const s of skus) {
     const sku = String(s || '').trim().toUpperCase();

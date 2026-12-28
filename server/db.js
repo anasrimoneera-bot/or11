@@ -235,19 +235,21 @@ CREATE TABLE IF NOT EXISTS country_master_skus (
 );
 CREATE INDEX IF NOT EXISTS idx_master_country ON country_master_skus(country);
 
--- Artisan Furniture（实木家具供应商），与 DropXL 的商品 / 总表完全分开
--- 产品：管理员上传的各国供应商 CSV（整国替换，只动本表）
-CREATE TABLE IF NOT EXISTS artisan_products (
+-- 高端实木家具供应商，与 DropXL 的商品 / 总表完全分开
+-- 产品：管理员上传的各国供应商 CSV（整国替换，只动本表）。
+-- price = Dropship price（原价，不含增值税），只在服务端算价用，不返回给分销商
+CREATE TABLE IF NOT EXISTS solidwood_products (
   country TEXT NOT NULL,
   sku TEXT NOT NULL,
   title TEXT,
   stock INTEGER DEFAULT 0,
   description TEXT,
+  price REAL,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (country, sku)
 );
--- 图片：管理员上传的 ZIP 解到 data/product-images/artisan/<SKU>/，files = 文件名 JSON 数组（按序号）
-CREATE TABLE IF NOT EXISTS artisan_images (
+-- 图片：管理员上传的 ZIP 解到 data/product-images/solidwood/<SKU>/，files = 文件名 JSON 数组（按序号）
+CREATE TABLE IF NOT EXISTS solidwood_images (
   sku TEXT PRIMARY KEY,
   files TEXT NOT NULL,
   uploaded_by TEXT,
@@ -340,12 +342,6 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   const cols = new Set(db.prepare("PRAGMA table_info(users)").all().map(c => c.name));
   if (!cols.has('user_markup_pct')) db.exec("ALTER TABLE users ADD COLUMN user_markup_pct REAL");
   if (!cols.has('user_markup_enabled')) db.exec("ALTER TABLE users ADD COLUMN user_markup_enabled INTEGER DEFAULT 0");
-})();
-
-// Artisan 供应商原价（Dropship price，不含增值税）：只在服务端算价用，不返回给分销商
-(function ensureArtisanPriceColumn() {
-  const cols = new Set(db.prepare("PRAGMA table_info(artisan_products)").all().map(c => c.name));
-  if (!cols.has('price')) db.exec("ALTER TABLE artisan_products ADD COLUMN price REAL");
 })();
 
 // 订单明细的亚马逊 ASIN（订单报告 / 模板里的 asin 列），订单页可直接打开对应站点的商品详情

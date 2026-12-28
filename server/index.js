@@ -30,12 +30,12 @@ app.use('/api/admin/products', require('./routes/adminProducts'));
 app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/tools', require('./routes/tools'));
 app.use('/api/settings', require('./routes/settings'));
-app.use('/api/artisan', require('./routes/artisan'));
+app.use('/api/solidwood', require('./routes/solidwood'));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 
-// 供应商产品图片（Artisan 的 ZIP 解压后放这），公开给亚马逊抓图；不存在直接 404，不落到前端页面
-app.use('/product-images', express.static(require('./artisan').IMAGE_ROOT, { maxAge: '1d', dotfiles: 'ignore' }));
+// 供应商产品图片（高端实木家具的 ZIP 解压后放这），公开给亚马逊抓图；不存在直接 404，不落到前端页面
+app.use('/product-images', express.static(require('./solidwood').IMAGE_ROOT, { maxAge: '1d', dotfiles: 'ignore' }));
 app.use('/product-images', (req, res) => res.status(404).end());
 
 const clientDist = path.join(__dirname, '..', 'client', 'dist');
