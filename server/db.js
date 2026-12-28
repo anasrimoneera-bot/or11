@@ -235,6 +235,25 @@ CREATE TABLE IF NOT EXISTS country_master_skus (
 );
 CREATE INDEX IF NOT EXISTS idx_master_country ON country_master_skus(country);
 
+-- Artisan Furniture（实木家具供应商），与 DropXL 的商品 / 总表完全分开
+-- 产品：管理员上传的各国供应商 CSV（整国替换，只动本表）
+CREATE TABLE IF NOT EXISTS artisan_products (
+  country TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  title TEXT,
+  stock INTEGER DEFAULT 0,
+  description TEXT,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (country, sku)
+);
+-- 图片：管理员上传的 ZIP 解到 data/product-images/artisan/<SKU>/，files = 文件名 JSON 数组（按序号）
+CREATE TABLE IF NOT EXISTS artisan_images (
+  sku TEXT PRIMARY KEY,
+  files TEXT NOT NULL,
+  uploaded_by TEXT,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 -- 各国总表上传记录（含原始文件名给店主下载源文件）
 CREATE TABLE IF NOT EXISTS country_master_uploads (
   country TEXT PRIMARY KEY,
