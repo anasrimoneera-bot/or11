@@ -147,8 +147,69 @@ function scrubSupplierName(s) {
     .replace(/\b([Aa])n (?=(?:[Hh]andcrafted|[Cc]raftsm[ae]n)\b)/g, '$1 ');
 }
 
-// 返回 { currency: '£' | '$' | '', rows: [{ sku, title, stock, description }] }
-function parseSupplierCsv(buf) {
+// ---------- 详情页参数（与 AI 工具 solidwood_import 的 build_properties 同一套取法）----------
+const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '').trim()); return Number.isFinite(n) && n > 0 ? n : null; };
+const SHIPPING = { parcel: '快递包裹', 'one man': '单人送货上门', palett: '托盘配送', pallet: '托盘配送' };
+const FINISH_ADJ = new Set(['rich', 'warm', 'fine', 'lovely', 'beautiful', 'deep', 'radiant', 'natural', 'elegant',
+  'smooth', 'soft', 'classic', 'timeless', 'subtle', 'light', 'dark', 'gorgeous', 'stunning', 'attractive']);
+const KNOWN_FINISHES = ['california walnut', 'golden teak', 'honey caramel', 'velvet mocha', 'roasted almond',
+  'winewood oak', 'amber oak', 'oak-ish', 'chestnut', 'walnut', 'cherry', 'teak', 'black', 'white', 'natural'];
+const cap = (s) => s.split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+
+function extractFinish(title, desc) {
+  const m = /\b(?:in|with) (?:an? |the |its )?([a-z][a-z\- ]{1,30}?) finish/i.exec(desc || '');
+  if (m) {
+    const words = m[1].toLowerCase().split(/\s+/).filter(Boolean);
+    while (words.length && FINISH_ADJ.has(words[0])) words.shift();
+    if (words.length >= 1 && words.length <= 3 && !words.includes('and')) return cap(words.join(' '));
+  }
+  const low = `${title} ${desc}`.toLowerCase();
+  const f = KNOWN_FINISHES.find(x => low.includes(x));
+  return f ? cap(f) : '';
+}
+
+function extractMaterial(desc) {
+  const m = /\bsolid ([a-z]+) wood/i.exec(desc || '');
+  if (!m || ['turned', 'carved'].includes(m[1].toLowerCase())) return '';
+  return `Solid ${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} Wood`;
+}
+
+// 表里同一个意思有多种写法：Knock Down / Knock down / Knock-Down Legs
+function normAssembly(v) {
+  const low = String(v || '').replace(/[\s-]+/g, ' ').trim().toLowerCase();
+  if (!low) return '';
+  if (low.startsWith('knock down')) return low.includes('leg') ? '需要组装（装腿）' : '需要组装';
+  if (low === 'fully assembled') return '已组装好';
+  return String(v).trim();
+}
+
+// 长度单位按 箱规长宽高 × 单位 ≈ CartonCubicM 判（美国表英寸、英国表厘米）
+function detectLengthUnit(rows, I) {
+  let vin = 0, vcm = 0;
+  for (const r of rows) {
+    const w = num(r[I.cw]), d = num(r[I.cd]), h = num(r[I.ch]), m3 = num(r[I.m3]);
+    if (!(w && d && h && m3)) continue;
+    const vol = w * d * h;
+    if (Math.abs(vol * 0.0254 ** 3 - m3) < Math.abs(vol * 1e-6 - m3)) vin++; else vcm++;
+  }
+  return vin >= vcm ? 'in' : 'cm';
+}
+
+function buildSpecs(r, I, unit, weightUnit, title, desc) {
+  const dims = (a, b, c) => { const v = [num(r[a]), num(r[b]), num(r[c])]; return v.every(Boolean) ? v : null; };
+  const ship = String(r[I.ship] || '').trim();
+  return JSON.stringify({
+    unit, weight_unit: weightUnit,
+    size: dims(I.w, I.d, I.h), carton: dims(I.cw, I.cd, I.ch), cubic_m: num(r[I.m3]),
+    weight: num(r[I.pw]), boxed_weight: num(r[I.bw]),
+    assembly: normAssembly(r[I.asm]), shipping: SHIPPING[ship.toLowerCase()] || ship,
+    material: extractMaterial(desc), finish: extractFinish(title, desc),
+  });
+}
+
+// 返回 { currency: '£' | '$' | '', rows: [{ sku, title, stock, description, price, specs }] }
+// weightUnit：重量单位按国家（美国 lb、英国 kg）
+function parseSupplierCsv(buf, { weightUnit = '' } = {}) {
   const wb = XLSX.read(decodeCsv(buf), { type: 'string', raw: true });
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false });
   const head = (rows[0] || []).map(h => String(h).replace(/\s+/g, ' ').trim().toLowerCase());
@@ -158,16 +219,21 @@ function parseSupplierCsv(buf) {
   const priceHead = head.find(h => h.startsWith('dropship price')) || '';
   const currency = priceHead.includes('£') ? '£' : priceHead.includes('$') ? '$' : '';
   const iPrice = priceHead ? head.indexOf(priceHead) : -1;
+  const I = { cw: at('carton width'), cd: at('carton depth'), ch: at('carton height'), m3: at('cartoncubicm'),
+    w: at('width'), d: at('depth'), h: at('height'), pw: at('product weight'), bw: at('boxed weight'),
+    asm: at('assembly instructions'), ship: at('shipping profile') };
+  const unit = detectLengthUnit(rows.slice(1), I);
   const out = new Map();
   for (const r of rows.slice(1)) {
     const sku = String(r[iSku] || '').trim().toUpperCase();
     if (!sku) continue;
+    const title = scrubSupplierName(fixLostChars(String(r[iTitle] || '')));
+    const description = iDesc >= 0 ? scrubSupplierName(fixLostChars(String(r[iDesc] || ''))) : '';
     out.set(sku, {
-      sku,
-      title: scrubSupplierName(fixLostChars(String(r[iTitle] || ''))),
+      sku, title, description,
       stock: parseInt(String(iStock >= 0 ? r[iStock] : '').trim(), 10) || 0,
-      description: iDesc >= 0 ? scrubSupplierName(fixLostChars(String(r[iDesc] || ''))) : '',
       price: iPrice >= 0 ? (parseFloat(String(r[iPrice]).replace(/[^\d.]/g, '')) || null) : null,
+      specs: buildSpecs(r, I, unit, weightUnit, title, description),
     });
   }
   return { currency, rows: [...out.values()] };
@@ -180,4 +246,23 @@ function saveSourceCsv(code, buf) {
   fs.renameSync(tmp, dest);
 }
 
-module.exports = { IMAGE_ROOT, TMP_DIR, saveZipUploads, imageUrls, parseSupplierCsv, saveSourceCsv };
+const WEIGHT_UNIT = { 美国: 'lb', 英国: 'kg' };
+const CODE_COUNTRY = { US: '美国', UK: '英国' };
+
+// 加 specs 列之前导入的产品：用存档的供应商表补上详情页参数（只补空的；每国几百行，启动时跑一次）
+function backfillSpecs(db) {
+  for (const [code, country] of Object.entries(CODE_COUNTRY)) {
+    const file = path.join(CSV_DIR, `${code}.csv`);
+    const missing = db.prepare('SELECT COUNT(*) AS n FROM solidwood_products WHERE country = ? AND specs IS NULL').get(country).n;
+    if (!missing || !fs.existsSync(file)) continue;
+    try {
+      const { rows } = parseSupplierCsv(fs.readFileSync(file), { weightUnit: WEIGHT_UNIT[country] });
+      const upd = db.prepare('UPDATE solidwood_products SET specs = ? WHERE country = ? AND sku = ? AND specs IS NULL');
+      db.transaction(() => rows.forEach(r => upd.run(r.specs, country, r.sku)))();
+    } catch (e) {
+      console.error(`[solidwood] ${code} 详情参数补齐失败：`, e.message);
+    }
+  }
+}
+
+module.exports = { IMAGE_ROOT, TMP_DIR, WEIGHT_UNIT, saveZipUploads, imageUrls, parseSupplierCsv, saveSourceCsv, backfillSpecs };

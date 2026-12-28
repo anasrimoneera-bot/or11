@@ -44,6 +44,7 @@ const Catalog = lazyWithRetry(() => import('./pages/Catalog.jsx'));
 const CatalogDetail = lazyWithRetry(() => import('./pages/CatalogDetail.jsx'));
 const PhoneCases = lazyWithRetry(() => import('./pages/PhoneCases.jsx'));
 const SolidWoodFurniture = lazyWithRetry(() => import('./pages/SolidWoodFurniture.jsx'));
+const SolidWoodDetail = lazyWithRetry(() => import('./pages/SolidWoodDetail.jsx'));
 
 // 居中铺满主区域的加载占位，懒加载 chunk 下载时显示，避免视觉白屏
 const PageLoader = () => (
@@ -87,6 +88,7 @@ export default function App() {
             <Route path="/admin/catalog" element={<Lazy><Catalog /></Lazy>} />
             <Route path="/admin/catalog/phone-cases" element={<Lazy><PhoneCases /></Lazy>} />
             <Route path="/admin/catalog/solid-wood-furniture" element={<Lazy><SolidWoodFurniture /></Lazy>} />
+            <Route path="/admin/catalog/solid-wood-furniture/:country/:sku" element={<Lazy><SolidWoodDetail /></Lazy>} />
             <Route path="/admin/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />
             {(user?.is_owner || perms.includes('purchase')) && <Route path="/admin/purchase" element={<PurchaseProducts />} />}
             {(user?.is_owner || perms.includes('downloads')) && <Route path="/admin/downloads" element={<Downloads />} />}
@@ -107,6 +109,7 @@ export default function App() {
             <Route path="/catalog" element={<Lazy><Catalog /></Lazy>} />
             <Route path="/catalog/phone-cases" element={<Lazy><PhoneCases /></Lazy>} />
             <Route path="/catalog/solid-wood-furniture" element={<Lazy><SolidWoodFurniture /></Lazy>} />
+            <Route path="/catalog/solid-wood-furniture/:country/:sku" element={<Lazy><SolidWoodDetail /></Lazy>} />
             <Route path="/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />
             <Route path="/downloads" element={<Downloads />} />
             <Route path="/balance" element={<Balance />} />

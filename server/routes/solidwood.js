@@ -3,13 +3,14 @@ const express = require('express');
 const multer = require('multer');
 const db = require('../db');
 const { authRequired, adminRequired } = require('../middleware/auth');
-const { TMP_DIR, saveZipUploads, imageUrls, parseSupplierCsv, saveSourceCsv } = require('../solidwood');
-const { priceFactor, toPrice } = require('./catalog');
+const { TMP_DIR, WEIGHT_UNIT, saveZipUploads, imageUrls, parseSupplierCsv, saveSourceCsv, backfillSpecs } = require('../solidwood');
+const { priceFactor, toPrice, resolveCountry } = require('./catalog');
 
 const router = express.Router();
 const COUNTRIES = ['美国', '英国'];
 const CURRENCY = { 美国: '$', 英国: '£' };
 const CODE = { 美国: 'US', 英国: 'UK' };
+backfillSpecs(db);
 
 const zipUpload = multer({
   storage: multer.diskStorage({
@@ -51,6 +52,24 @@ router.get('/products', authRequired, (req, res) => {
   });
 });
 
+// 产品详情：图片、价格（算好的最终价）、库存、描述、参数（尺寸 / 包装 / 重量 / 组装 / 配送 / 材质 / 颜色）
+router.get('/products/:country/:sku', authRequired, (req, res) => {
+  const country = resolveCountry(req.params.country);
+  if (!COUNTRIES.includes(country)) return res.status(404).json({ error: '没有这个国家的高端实木家具' });
+  const sku = String(req.params.sku || '').trim().toUpperCase();
+  const r = db.prepare(`SELECT p.sku, p.title, p.stock, p.price, p.description, p.specs, p.updated_at, i.files
+    FROM solidwood_products p LEFT JOIN solidwood_images i ON i.sku = p.sku WHERE p.country = ? AND p.sku = ?`).get(country, sku);
+  if (!r) return res.status(404).json({ error: `${country}没有这个产品：${sku}` });
+  let specs = null;
+  try { specs = r.specs ? JSON.parse(r.specs) : null; } catch { specs = null; }
+  res.json({
+    country, code: CODE[country], currency: CURRENCY[country],
+    sku: r.sku, title: r.title, stock: r.stock, description: r.description || '',
+    price: r.price ? toPrice(r.price, priceFactor(country, req.user.id)) : null,
+    images: imageUrls(r.sku, r.files), specs, updated_at: r.updated_at,
+  });
+});
+
 // 上传图片 ZIP（管理员 / BOSS），可一次多个
 router.post('/admin/images', authRequired, adminRequired, withUpload(zipUpload.array('files', 500)), async (req, res) => {
   const files = req.files || [];
@@ -69,17 +88,17 @@ router.post('/admin/products/:country', authRequired, adminRequired, withUpload(
   if (!COUNTRIES.includes(country)) return res.status(400).json({ error: `只支持：${COUNTRIES.join(' / ')}` });
   if (!req.file) return res.status(400).json({ error: '请选择 CSV 文件' });
   let parsed;
-  try { parsed = parseSupplierCsv(req.file.buffer); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { parsed = parseSupplierCsv(req.file.buffer, { weightUnit: WEIGHT_UNIT[country] }); } catch (e) { return res.status(400).json({ error: e.message }); }
   if (parsed.currency && parsed.currency !== CURRENCY[country]) {
     return res.status(400).json({ error: `这份表的价格是 ${parsed.currency}，不像${country}的表，请确认国家` });
   }
   if (!parsed.rows.length) return res.status(400).json({ error: '表里没有产品' });
   const now = new Date().toISOString();
-  const ins = db.prepare(`INSERT INTO solidwood_products (country, sku, title, stock, description, price, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  const ins = db.prepare(`INSERT INTO solidwood_products (country, sku, title, stock, description, price, specs, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   db.transaction(() => {
     db.prepare('DELETE FROM solidwood_products WHERE country = ?').run(country);
-    for (const r of parsed.rows) ins.run(country, r.sku, r.title, r.stock, r.description, r.price, now);
+    for (const r of parsed.rows) ins.run(country, r.sku, r.title, r.stock, r.description, r.price, r.specs, now);
   })();
   saveSourceCsv(CODE[country], req.file.buffer);
   const withImg = db.prepare(`SELECT COUNT(*) AS n FROM solidwood_products p JOIN solidwood_images i ON i.sku = p.sku

@@ -238,6 +238,7 @@ CREATE INDEX IF NOT EXISTS idx_master_country ON country_master_skus(country);
 -- 高端实木家具供应商，与 DropXL 的商品 / 总表完全分开
 -- 产品：管理员上传的各国供应商 CSV（整国替换，只动本表）。
 -- price = Dropship price（原价，不含增值税），只在服务端算价用，不返回给分销商
+-- specs = 详情页参数 JSON（尺寸 / 包装 / 重量 / 组装 / 配送 / 材质 / 颜色），导入时从供应商表算好
 CREATE TABLE IF NOT EXISTS solidwood_products (
   country TEXT NOT NULL,
   sku TEXT NOT NULL,
@@ -245,6 +246,7 @@ CREATE TABLE IF NOT EXISTS solidwood_products (
   stock INTEGER DEFAULT 0,
   description TEXT,
   price REAL,
+  specs TEXT,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (country, sku)
 );
@@ -342,6 +344,12 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   const cols = new Set(db.prepare("PRAGMA table_info(users)").all().map(c => c.name));
   if (!cols.has('user_markup_pct')) db.exec("ALTER TABLE users ADD COLUMN user_markup_pct REAL");
   if (!cols.has('user_markup_enabled')) db.exec("ALTER TABLE users ADD COLUMN user_markup_enabled INTEGER DEFAULT 0");
+})();
+
+// 高端实木家具详情页参数（已上线的库先建表、后加的列）；老数据由 routes/solidwood.js 启动时从存档的供应商表补齐
+(function ensureSolidwoodSpecsColumn() {
+  const cols = new Set(db.prepare("PRAGMA table_info(solidwood_products)").all().map(c => c.name));
+  if (!cols.has('specs')) db.exec("ALTER TABLE solidwood_products ADD COLUMN specs TEXT");
 })();
 
 // 订单明细的亚马逊 ASIN（订单报告 / 模板里的 asin 列），订单页可直接打开对应站点的商品详情

@@ -145,7 +145,7 @@ export default function Layout({ user, setUser }) {
                 : <span className="badge bg-orange-100 text-orange-600">分销商</span>}
           </div>
         </header>
-        {user?.is_owner && <RechargeAlert />}
+        {!!user?.is_owner && <RechargeAlert />}
         <main className="grid-backdrop flex-1 overflow-y-auto p-3 md:px-8 md:py-7">
           <ErrorBoundary key={location.pathname}>
             <Outlet />

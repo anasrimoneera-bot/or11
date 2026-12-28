@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api';
 
 // 高端实木家具：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品、随机选品生成选品码
@@ -6,16 +7,26 @@ const COUNTRIES = ['美国', '英国'];
 const PAGE_SIZE = 50;
 
 export default function SolidWoodFurniture() {
+  // 国家 / 搜索 / 筛选 / 页码放在网址参数里：从产品详情页返回时还在原来的位置
+  const [sp, setSp] = useSearchParams();
+  const country = COUNTRIES.includes(sp.get('country')) ? sp.get('country') : COUNTRIES[0];
+  const q = sp.get('q') || '';
+  const inStock = sp.get('stock') === '1';
+  const onlyMissing = sp.get('missing') === '1';
+  const page = Number(sp.get('page')) || 0;
+  const update = (patch) => {
+    const next = new URLSearchParams(sp);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === '' || v === false || v === 0 || v == null) next.delete(k); else next.set(k, String(v === true ? 1 : v));
+    }
+    setSp(next, { replace: true });
+  };
+  const setFilter = (patch) => update({ ...patch, page: 0 });
+  const detailBase = `${useLocation().pathname.startsWith('/admin') ? '/admin' : ''}/catalog/solid-wood-furniture`;
   const [isAdmin, setIsAdmin] = useState(false);
-  const [country, setCountry] = useState(COUNTRIES[0]);
   const [data, setData] = useState({ rows: [], countries: [], image_skus: 0 });
   const [loading, setLoading] = useState(true);
-  const [q, setQ] = useState('');
-  const [onlyMissing, setOnlyMissing] = useState(false);
-  const [inStock, setInStock] = useState(false);
-  const [gallery, setGallery] = useState(null);
   const [reload, setReload] = useState(0);
-  const [page, setPage] = useState(0);
   // 随机选品：{ n, q, in_stock, label }，生成选品码时由服务端从这个范围里抽（只抽有图片的）
   const [random, setRandom] = useState(null);
   const [picking, setPicking] = useState(false);
@@ -29,7 +40,6 @@ export default function SolidWoodFurniture() {
       .finally(() => setLoading(false));
   }, [country, reload]);
 
-  useEffect(() => { setPage(0); }, [country, q, onlyMissing, inStock]);
   useEffect(() => { setRandom(null); }, [country]);
 
   const rows = useMemo(() => {
@@ -42,7 +52,7 @@ export default function SolidWoodFurniture() {
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const cur = Math.min(page, pages - 1);
   const pageRows = rows.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE);
-  const goPage = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
+  const goPage = (p) => { update({ page: p }); window.scrollTo({ top: 0 }); };
 
   // 当前范围（搜索 / 只看有库存）里有图片的产品才能随机选：没主图上不了架
   const scopeLabel = [inStock && '有库存', q.trim() && `搜索「${q.trim()}」`].filter(Boolean).join(' · ') || '全部产品';
@@ -79,19 +89,19 @@ export default function SolidWoodFurniture() {
       {isAdmin && <UploadPanel country={country} onDone={() => setReload(n => n + 1)} />}
 
       <div className="bg-white rounded-xl shadow p-3 flex flex-col sm:flex-row sm:items-center gap-2">
-        <input className="field flex-1" value={q} onChange={e => setQ(e.target.value)} placeholder="搜索 SKU 或产品名称…" />
-        <select className="field sm:w-36" value={country} onChange={e => setCountry(e.target.value)}>
+        <input className="field flex-1" value={q} onChange={e => setFilter({ q: e.target.value })} placeholder="搜索 SKU 或产品名称…" />
+        <select className="field sm:w-36" value={country} onChange={e => setFilter({ country: e.target.value })}>
           {COUNTRIES.map(c => {
             const n = data.countries.find(x => x.country === c)?.count;
             return <option key={c} value={c}>{c}{n != null ? `（${n}）` : ''}</option>;
           })}
         </select>
         <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap cursor-pointer">
-          <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> 只看有库存（{inStockCount}）
+          <input type="checkbox" checked={inStock} onChange={e => setFilter({ stock: e.target.checked })} /> 只看有库存（{inStockCount}）
         </label>
         {isAdmin && (
           <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap">
-            <input type="checkbox" checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)} />
+            <input type="checkbox" checked={onlyMissing} onChange={e => setFilter({ missing: e.target.checked })} />
             只看缺图（{missing}）
           </label>
         )}
@@ -128,8 +138,8 @@ export default function SolidWoodFurniture() {
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
           {pageRows.map(p => (
             <div key={p.sku} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col">
-              <button type="button" className="aspect-square bg-gray-50 relative" disabled={!p.images.length}
-                onClick={() => setGallery(p)}>
+              <Link to={`${detailBase}/${data.code}/${encodeURIComponent(p.sku)}`} className="aspect-square bg-gray-50 relative block"
+                title="查看产品详情">
                 {p.images.length
                   ? <img src={p.images[0]} alt="" loading="lazy" className="w-full h-full object-contain" />
                   : <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">🪑</div>}
@@ -140,10 +150,11 @@ export default function SolidWoodFurniture() {
                 {p.images.length > 1 && (
                   <span className="absolute bottom-2 right-2 text-xs bg-black/50 text-white rounded px-1.5">{p.images.length} 张</span>
                 )}
-              </button>
+              </Link>
               <div className="p-3 flex-1 flex flex-col gap-1">
                 <div className="text-xs text-blue-600 font-mono">SKU: {p.sku}</div>
-                <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.title || ''}>{p.title || '—'}</div>
+                <Link to={`${detailBase}/${data.code}/${encodeURIComponent(p.sku)}`} title={p.title || ''}
+                  className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem] hover:text-brand">{p.title || '—'}</Link>
                 <div className="mt-auto text-lg font-semibold text-gray-900">
                   {p.price != null ? `${data.currency}${p.price.toFixed(2)}` : '—'}
                 </div>
@@ -159,7 +170,6 @@ export default function SolidWoodFurniture() {
           <button className="btn btn-ghost border py-1" disabled={cur + 1 >= pages} onClick={() => goPage(cur + 1)}>下一页</button>
         </div>
       )}
-      {gallery && <Gallery p={gallery} onClose={() => setGallery(null)} />}
       {pickResult && <PickResult r={pickResult} onClose={() => setPickResult(null)} />}
     </div>
   );
@@ -234,29 +244,6 @@ function UploadPanel({ country, onDone }) {
         导入产品表会替换{country}的全部高端实木家具产品，不影响 DropXL 商品。
       </div>
       {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
-    </div>
-  );
-}
-
-function Gallery({ p, onClose }) {
-  const [i, setI] = useState(0);
-  return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl max-w-3xl w-full p-4 space-y-3" onClick={e => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-2">
-          <div className="text-sm font-medium">{p.sku} · {p.title}</div>
-          <button className="text-gray-500 hover:text-gray-800" onClick={onClose}>✕</button>
-        </div>
-        <img src={p.images[i]} alt="" className="w-full max-h-[60vh] object-contain bg-gray-50 rounded" />
-        <div className="flex gap-2 overflow-x-auto">
-          {p.images.map((u, k) => (
-            <button key={u} onClick={() => setI(k)}
-              className={`w-16 h-16 flex-none rounded border-2 ${k === i ? 'border-brand' : 'border-transparent'}`}>
-              <img src={u} alt="" loading="lazy" className="w-full h-full object-contain" />
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
