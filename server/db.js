@@ -342,6 +342,12 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   if (!cols.has('user_markup_enabled')) db.exec("ALTER TABLE users ADD COLUMN user_markup_enabled INTEGER DEFAULT 0");
 })();
 
+// Artisan 供应商原价（Dropship price，不含增值税）：只在服务端算价用，不返回给分销商
+(function ensureArtisanPriceColumn() {
+  const cols = new Set(db.prepare("PRAGMA table_info(artisan_products)").all().map(c => c.name));
+  if (!cols.has('price')) db.exec("ALTER TABLE artisan_products ADD COLUMN price REAL");
+})();
+
 // 订单明细的亚马逊 ASIN（订单报告 / 模板里的 asin 列），订单页可直接打开对应站点的商品详情
 (function ensureItemAsinColumn() {
   const cols = new Set(db.prepare("PRAGMA table_info(purchase_order_items)").all().map(c => c.name));

@@ -167,3 +167,5 @@ router.get('/stores', (req, res) => {
 
 module.exports = router;
 module.exports.resolveCountry = resolveCountry;
+module.exports.priceFactor = priceFactor;
+module.exports.toPrice = toPrice;

@@ -3,11 +3,13 @@ const express = require('express');
 const multer = require('multer');
 const db = require('../db');
 const { authRequired, adminRequired } = require('../middleware/auth');
-const { TMP_DIR, saveZipUploads, imageUrls, parseArtisanCsv } = require('../artisan');
+const { TMP_DIR, saveZipUploads, imageUrls, parseArtisanCsv, saveSourceCsv } = require('../artisan');
+const { priceFactor, toPrice } = require('./catalog');
 
 const router = express.Router();
 const COUNTRIES = ['美国', '英国'];
 const CURRENCY = { 美国: '$', 英国: '£' };
+const CODE = { 美国: 'US', 英国: 'UK' };
 
 const zipUpload = multer({
   storage: multer.diskStorage({
@@ -30,15 +32,22 @@ function withUpload(mw) {
 // 产品展示（所有登录用户）。表很小（每国几百行），整国返回，前端自己筛。
 router.get('/products', authRequired, (req, res) => {
   const country = COUNTRIES.includes(req.query.country) ? req.query.country : COUNTRIES[0];
-  const rows = db.prepare(`SELECT p.sku, p.title, p.stock, i.files FROM artisan_products p
+  const rows = db.prepare(`SELECT p.sku, p.title, p.stock, p.price, i.files FROM artisan_products p
     LEFT JOIN artisan_images i ON i.sku = p.sku WHERE p.country = ? ORDER BY p.sku`).all(country);
   const counts = Object.fromEntries(db.prepare(
     'SELECT country, COUNT(*) AS n FROM artisan_products GROUP BY country').all().map(r => [r.country, r.n]));
+  // 与亚马逊产品页同一个算法：原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)，只返回最终价
+  const factor = priceFactor(country, req.user.id);
   res.json({
     country,
+    code: CODE[country],
+    currency: CURRENCY[country],
     countries: COUNTRIES.map(c => ({ country: c, count: counts[c] || 0 })),
     image_skus: db.prepare('SELECT COUNT(*) AS n FROM artisan_images').get().n,
-    rows: rows.map(r => ({ sku: r.sku, title: r.title, stock: r.stock, images: imageUrls(r.sku, r.files) })),
+    rows: rows.map(r => ({
+      sku: r.sku, title: r.title, stock: r.stock, images: imageUrls(r.sku, r.files),
+      price: r.price ? toPrice(r.price, factor) : null,
+    })),
   });
 });
 
@@ -66,12 +75,13 @@ router.post('/admin/products/:country', authRequired, adminRequired, withUpload(
   }
   if (!parsed.rows.length) return res.status(400).json({ error: '表里没有产品' });
   const now = new Date().toISOString();
-  const ins = db.prepare(`INSERT INTO artisan_products (country, sku, title, stock, description, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)`);
+  const ins = db.prepare(`INSERT INTO artisan_products (country, sku, title, stock, description, price, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
   db.transaction(() => {
     db.prepare('DELETE FROM artisan_products WHERE country = ?').run(country);
-    for (const r of parsed.rows) ins.run(country, r.sku, r.title, r.stock, r.description, now);
+    for (const r of parsed.rows) ins.run(country, r.sku, r.title, r.stock, r.description, r.price, now);
   })();
+  saveSourceCsv(CODE[country], req.file.buffer);
   const withImg = db.prepare(`SELECT COUNT(*) AS n FROM artisan_products p JOIN artisan_images i ON i.sku = p.sku
     WHERE p.country = ?`).get(country).n;
   res.json({ ok: true, country, count: parsed.rows.length, with_images: withImg });

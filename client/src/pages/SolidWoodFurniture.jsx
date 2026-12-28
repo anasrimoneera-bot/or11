@@ -11,6 +11,7 @@ export default function SolidWoodFurniture() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [onlyMissing, setOnlyMissing] = useState(false);
+  const [inStock, setInStock] = useState(false);
   const [gallery, setGallery] = useState(null);
   const [reload, setReload] = useState(0);
 
@@ -24,9 +25,9 @@ export default function SolidWoodFurniture() {
 
   const rows = useMemo(() => {
     const k = q.trim().toLowerCase();
-    return data.rows.filter(p => (!onlyMissing || !p.images.length)
+    return data.rows.filter(p => (!onlyMissing || !p.images.length) && (!inStock || p.stock > 0)
       && (!k || p.sku.toLowerCase().includes(k) || (p.title || '').toLowerCase().includes(k)));
-  }, [data.rows, q, onlyMissing]);
+  }, [data.rows, q, onlyMissing, inStock]);
   const missing = data.rows.filter(p => !p.images.length).length;
 
   return (
@@ -42,6 +43,9 @@ export default function SolidWoodFurniture() {
             return <option key={c} value={c}>{c}{n != null ? `（${n}）` : ''}</option>;
           })}
         </select>
+        <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap cursor-pointer">
+          <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> 只看有库存
+        </label>
         {isAdmin && (
           <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap">
             <input type="checkbox" checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)} />
@@ -66,15 +70,19 @@ export default function SolidWoodFurniture() {
                 {p.images.length
                   ? <img src={p.images[0]} alt="" loading="lazy" className="w-full h-full object-contain" />
                   : <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">🪑</div>}
+                <span className="absolute top-2 left-2 text-xs font-medium bg-white/90 rounded px-1.5">{data.code}</span>
+                <span className={`absolute top-2 right-2 text-xs rounded px-1.5 text-white ${p.stock > 0 ? 'bg-red-500' : 'bg-gray-400'}`}>
+                  {p.stock > 0 ? `库存 ${p.stock}` : '缺货'}
+                </span>
                 {p.images.length > 1 && (
-                  <span className="absolute bottom-1 right-1 text-xs bg-black/50 text-white rounded px-1.5">{p.images.length} 张</span>
+                  <span className="absolute bottom-2 right-2 text-xs bg-black/50 text-white rounded px-1.5">{p.images.length} 张</span>
                 )}
               </button>
               <div className="p-3 flex-1 flex flex-col gap-1">
+                <div className="text-xs text-blue-600 font-mono">SKU: {p.sku}</div>
                 <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.title || ''}>{p.title || '—'}</div>
-                <div className="text-xs text-gray-500 flex justify-between">
-                  <span>{p.sku}</span>
-                  <span className={p.stock > 0 ? 'text-green-600' : 'text-gray-400'}>库存 {p.stock}</span>
+                <div className="mt-auto text-lg font-semibold text-gray-900">
+                  {p.price != null ? `${data.currency}${p.price.toFixed(2)}` : '—'}
                 </div>
               </div>
             </div>

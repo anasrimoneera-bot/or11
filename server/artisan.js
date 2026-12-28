@@ -9,7 +9,9 @@ const XLSX = require('xlsx');
 const IMAGE_ROOT = path.join(__dirname, '..', 'data', 'product-images');
 const ARTISAN_DIR = path.join(IMAGE_ROOT, 'artisan');
 const TMP_DIR = path.join(__dirname, '..', 'data', 'uploads-tmp');
-for (const d of [ARTISAN_DIR, TMP_DIR]) if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+// 最近一次导入的供应商 CSV 原样存一份（<US|UK>.csv），AI 工具服务端读它生成销售总表
+const CSV_DIR = path.join(__dirname, '..', 'data', 'artisan');
+for (const d of [ARTISAN_DIR, TMP_DIR, CSV_DIR]) if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png']);
 const MAX_IMAGES = 10;
@@ -143,6 +145,7 @@ function parseArtisanCsv(buf) {
   if (iSku < 0 || iTitle < 0) throw new Error('不像 Artisan 供应商表（找不到 Sku / Title 列）');
   const priceHead = head.find(h => h.startsWith('dropship price')) || '';
   const currency = priceHead.includes('£') ? '£' : priceHead.includes('$') ? '$' : '';
+  const iPrice = priceHead ? head.indexOf(priceHead) : -1;
   const out = new Map();
   for (const r of rows.slice(1)) {
     const sku = String(r[iSku] || '').trim().toUpperCase();
@@ -152,9 +155,17 @@ function parseArtisanCsv(buf) {
       title: fixLostChars(String(r[iTitle] || '')),
       stock: parseInt(String(iStock >= 0 ? r[iStock] : '').trim(), 10) || 0,
       description: iDesc >= 0 ? fixLostChars(String(r[iDesc] || '')) : '',
+      price: iPrice >= 0 ? (parseFloat(String(r[iPrice]).replace(/[^\d.]/g, '')) || null) : null,
     });
   }
   return { currency, rows: [...out.values()] };
 }
 
-module.exports = { IMAGE_ROOT, TMP_DIR, saveZipUploads, imageUrls, parseArtisanCsv };
+function saveSourceCsv(code, buf) {
+  const dest = path.join(CSV_DIR, `${code}.csv`);
+  const tmp = `${dest}.tmp`;
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, dest);
+}
+
+module.exports = { IMAGE_ROOT, TMP_DIR, saveZipUploads, imageUrls, parseArtisanCsv, saveSourceCsv };
