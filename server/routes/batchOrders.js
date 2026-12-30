@@ -5,6 +5,7 @@ const db = require('../db');
 const { vatFactor } = require('../vat');
 const { userMarkupPct, combinedMarkupPct } = require('../userMarkup');
 const { authRequired } = require('../middleware/auth');
+const homeroots = require('../homeroots');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -200,20 +201,26 @@ function enrichRow(row, cache) {
 
   const sku = String(row.sku).trim();
   const country = inferCountryName(row.ship_country);
+  // HR 开头的是 DropHR（HomeRoots）产品，只发美国，价格取 DropHR 产品库
+  const isHr = homeroots.isHrSku(sku);
+  const hrProduct = isHr ? homeroots.product(sku) : null;
+  if (isHr && country && country !== homeroots.COUNTRY) errors.push('DropHR 产品只能发美国订单');
 
   // 商品按 (国家, SKU) 复合查询（有 (country,code) 主键索引，单条很快）
-  const product = (sku && country) ? Q_PRODUCT.get(country, sku) : null;
+  const product = (!isHr && sku && country) ? Q_PRODUCT.get(country, sku) : null;
   // 总表主图（店主上传的精选 SKU 名单，仅用于取图，不再做白名单拦截）
-  const masterRow = (sku && country) ? Q_MASTER.get(country, sku) : null;
+  const masterRow = (!isHr && sku && country) ? Q_MASTER.get(country, sku) : null;
   // 加价率：每国只查一次（走缓存）
   const markupPct = cache.markup(country);
 
+  const baseCost = isHr ? homeroots.costOf(hrProduct) : (product ? Number(product.b2b_price) : null);
   let unitPriceUsd = null;
-  if (product && markupPct != null) {
-    unitPriceUsd = Number(product.b2b_price) * cache.vat(country) * (1 + markupPct / 100);
+  if (baseCost != null && markupPct != null) {
+    unitPriceUsd = baseCost * cache.vat(country) * (1 + markupPct / 100);
   }
 
-  const imageUrl = masterRow?.image_url || product?.image_url || null;
+  const imageUrl = isHr ? homeroots.firstImage(hrProduct?.images) : (masterRow?.image_url || product?.image_url || null);
+  const stockRow = isHr ? (hrProduct && { code: sku, stock: hrProduct.stock }) : product;
   // SKU 不在库存/总表时不再拦截：允许照常提交（成本按 0 记，管理员后续核价）
   const matched = !!sku;
 
@@ -221,14 +228,14 @@ function enrichRow(row, cache) {
     ...row,
     country_name: country,
     matched,
-    dropxl_product: product ? { code: product.code, stock: product.stock, image_url: imageUrl } : null,
+    dropxl_product: stockRow ? { code: stockRow.code, stock: stockRow.stock, image_url: imageUrl } : null,
     unit_price_usd: unitPriceUsd,
     errors: errors.concat(
       !country && row.ship_country ? [`国家代码 ${row.ship_country} 无法识别`] : [],
       // 文案对分销商可见：不能出现"加价"等内部定价字眼
       markupPct == null && country ? [`${country} 采购价格暂不可用，请联系管理员`] : [],
     ),
-    warnings: product && product.stock <= 0 ? [`${country} 当前无库存（仍可下单，DropXL 端补货后发货）`] : [],
+    warnings: stockRow && stockRow.stock <= 0 ? [`${country} 当前无库存（仍可下单，供应商补货后发货）`] : [],
   };
 }
 
@@ -397,8 +404,8 @@ router.post('/submit', authRequired, async (req, res) => {
       (user_id, order_no, customer_ref, shop_name, country,
        real_amount_usd, purchase_amount_usd, purchase_amount_cny, exchange_rate, markup_pct,
        amazon_amount, amazon_rate_locked,
-       status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_purchase')
+       status, supplier)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_purchase', ?)
   `);
   const insItem = db.prepare(`
     INSERT INTO purchase_order_items (order_id, sku, product_name, quantity, unit_price, asin)
@@ -428,17 +435,23 @@ router.post('/submit', authRequired, async (req, res) => {
       // 用预编译语句(模块级)，避免在事务里逐单/逐行重复 prepare
       const markupRow = Q_MARKUP.get(country);
       const markupPct = combinedMarkupPct(Number(markupRow?.markup_pct) || 0, userPct);
+      // 同一个亚马逊订单的商品必须同一个供货来源（DropHR 只发美国）
+      let supplier;
+      try { supplier = homeroots.orderSupplier(items.map(it => String(it.sku).trim()), country); } catch (e) {
+        results.failed.push({ amazon_order_id: orderId, reason: e.message });
+        continue;
+      }
 
       let realUsd = 0;
       const resolvedItems = [];
       const factor = 1 + markupPct / 100;
       const vf = vatFactor(country);
       for (const it of items) {
-        const p = Q_PRODUCT.get(country, String(it.sku).trim());
+        const sku = String(it.sku).trim();
         // SKU 不在库存时不再拦截：按 0 成本入库，采购价由管理员后续核定
         // 真实成本按含增值税的原价计（vf，仅 BOSS 可设）
         const qty = Number(it.quantity) || 1;
-        const rawUnit = p ? (Number(p.b2b_price) || 0) * vf : 0;
+        const rawUnit = (supplier ? homeroots.unitCost(sku) : Number(Q_PRODUCT.get(country, sku)?.b2b_price) || 0) * vf;
         realUsd += rawUnit * qty;
         resolvedItems.push({
           sku: it.sku,
@@ -466,7 +479,7 @@ router.post('/submit', authRequired, async (req, res) => {
           first.shop_name || null,
           country,
           realUsd, displayUsd, displayCny, purchaseRate, markupPct,
-          amazonAmount, amazonRateLocked,
+          amazonAmount, amazonRateLocked, supplier,
         );
         const id = info.lastInsertRowid;
         insShip.run(

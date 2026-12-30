@@ -10,6 +10,7 @@ const userMenu = [
   { label: '产品展示', children: [
     { to: '/catalog', label: 'DropLJ' },
     { to: '/catalog/solid-wood-furniture', label: 'DropHW' },
+    { to: '/catalog/drophr', label: 'DropHR' },
     { to: '/catalog/phone-cases', label: 'SnapsakeCase' },
   ] },
   { to: '/downloads', label: 'AI工具安装包' },
@@ -28,6 +29,7 @@ const adminMenu = [
   { label: '产品展示', children: [
     { to: '/admin/catalog', label: 'DropLJ' },
     { to: '/admin/catalog/solid-wood-furniture', label: 'DropHW' },
+    { to: '/admin/catalog/drophr', label: 'DropHR' },
     { to: '/admin/catalog/phone-cases', label: 'SnapsakeCase' },
   ] },
   { to: '/admin/downloads', label: 'AI工具安装包', perm: 'downloads' },

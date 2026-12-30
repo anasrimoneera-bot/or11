@@ -2,6 +2,7 @@
 // 订单提交时只在本地入库（待采购），点击「确认采购」时才推送，避免不能采购的订单被误下到供应商。
 const db = require('./db');
 const dropxl = require('./dropxl');
+const homeroots = require('./homeroots');
 const { buildDropxlPayload } = require('./dropxlPayload');
 const { stripBrand } = require('./sanitize');
 
@@ -11,8 +12,27 @@ const updatePush = db.prepare(`
   WHERE id = ?
 `);
 
+// DropHR 订单推送到 HomeRoots；供应商单号（发票号）同样记在 dropxl_order_id
+async function pushHomerootsOrder(order) {
+  if (!homeroots.hasApi()) throw new Error('DropHR（HomeRoots）尚未配置 API Token，请到「系统设置」配置后再推送');
+  const shipping = db.prepare('SELECT * FROM purchase_order_shipping WHERE order_id = ?').get(order.id);
+  if (!shipping) throw new Error('缺少买家收货地址，无法推送');
+  const items = db.prepare('SELECT sku, quantity FROM purchase_order_items WHERE order_id = ?').all(order.id);
+  if (!items.length) throw new Error('订单无商品明细，无法推送');
+  try {
+    const id = await homeroots.pushOrder(order, shipping, items);
+    updatePush.run(id, 'success', null, order.id);
+    return id;
+  } catch (e) {
+    const msg = String(e.message || e);
+    updatePush.run(order.dropxl_order_id || null, 'failed', msg.slice(0, 500), order.id);
+    throw new Error('推送供应商失败：' + msg);
+  }
+}
+
 // 推送单个订单；成功返回供应商订单号，失败记录错误并抛出（错误信息可直接展示给用户）
 async function pushOrderToSupplier(order) {
+  if (order.supplier === 'drophr') return pushHomerootsOrder(order);
   if (!dropxl.hasSupplierApi(order.country)) {
     throw new Error(`${order.country || '该国家'}尚未对接供应商 API，请导出采购模板到供应商后台手动下单`);
   }
@@ -39,6 +59,8 @@ async function pushOrderToSupplier(order) {
 // 供应商账号被禁用下单（Ordering is disabled）时同样放行确认，推送失败原因已记录在订单上供管理员手动下单
 async function ensurePushed(order) {
   if (order.dropxl_order_id) return order.dropxl_order_id;
+  // DropHR 没配 Token 时同样放行确认，由管理员到 HomeRoots 后台手动下单
+  if (order.supplier === 'drophr') return homeroots.hasApi() ? pushHomerootsOrder(order) : null;
   if (!dropxl.hasSupplierApi(order.country)) return null;
   try {
     return await pushOrderToSupplier(order);

@@ -7,6 +7,7 @@ const { refundOrderBalance } = require('../orderRefund');
 const wallet = require('../wallet');
 const { authRequired } = require('../middleware/auth');
 const { ensurePushed, withUserLock } = require('../supplierPush');
+const homeroots = require('../homeroots');
 
 const router = express.Router();
 
@@ -112,12 +113,16 @@ router.post('/', authRequired, async (req, res) => {
   // 提交时只在本地入库（待采购），不推送供应商；点击「确认采购」时才推送。
   // 价格按 (国家, SKU) 从本地供应商商品库取（与批量导入一致），SKU 不在库时按 0 入库，由管理员核定。
   // 真实成本按含增值税的原价计（vatFactor，仅 BOSS 可设）
+  // 供货来源按 SKU 判断：HR 开头的是 DropHR（HomeRoots），价格取 DropHR 产品库
+  let supplier;
+  try { supplier = homeroots.orderSupplier(items.map(i => i.sku), country); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   const qProduct = db.prepare('SELECT b2b_price FROM dropxl_products WHERE country = ? AND code = ?');
   const vf = vatFactor(country);
   let realUsd = 0;
   for (const i of items) {
-    const p = qProduct.get(country, String(i.sku || '').trim());
-    realUsd += (Number(p?.b2b_price) || 0) * vf * (Number(i.quantity) || 1);
+    const sku = String(i.sku || '').trim();
+    const unit = supplier ? homeroots.unitCost(sku) : Number(qProduct.get(country, sku)?.b2b_price) || 0;
+    realUsd += unit * vf * (Number(i.quantity) || 1);
   }
   // 读取订单国家的加价百分比（与批量导入一致），自动计算用户可见的"显示采购价"
   // 再叠加该用户自己的加价（没开 = 0）；订单上记合成后的加价%
@@ -133,10 +138,10 @@ router.post('/', authRequired, async (req, res) => {
       INSERT INTO purchase_orders
       (user_id, order_no, customer_ref, shop_name, country, amazon_amount, amazon_tax_amount, shipping_fee,
        real_amount_usd, purchase_amount_usd, purchase_amount_cny, exchange_rate, markup_pct,
-       status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_purchase')
+       status, supplier)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_purchase', ?)
     `).run(req.user.id, order_no, customer_ref, shop_name, country, amazon_amount, amazon_tax_amount, shipping_fee,
-      realUsd, displayUsd, displayCny, exchange_rate, markupPct);
+      realUsd, displayUsd, displayCny, exchange_rate, markupPct, supplier);
 
     const orderId = info.lastInsertRowid;
     const insItem = db.prepare('INSERT INTO purchase_order_items (order_id, sku, product_name, quantity, unit_price) VALUES (?, ?, ?, ?, ?)');

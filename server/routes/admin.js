@@ -8,6 +8,7 @@ const dropxl = require('../dropxl');
 const { authRequired, adminRequired, ownerRequired, permRequired, canViewCost, GRANTABLE_KEYS, parsePermissions, BASE_CONFIGURED_FLAG } = require('../middleware/auth');
 const { audit, setAudit } = require('../middleware/audit');
 const { pushOrderToSupplier, ensurePushed, withUserLock } = require('../supplierPush');
+const homeroots = require('../homeroots');
 const { attachOrderSkus } = require('../orderSkus');
 const { refundOrderBalance } = require('../orderRefund');
 const wallet = require('../wallet');
@@ -855,6 +856,11 @@ router.post('/orders/manual', (req, res) => {
 
   const VALID = ['pending_purchase', 'pending_shipment', 'shipped', 'completed', 'cancelled', 'refunded'];
   const st = VALID.includes(status) ? status : 'pending_shipment';
+  // 供货来源按 SKU 判断（HR 开头 = DropHR），只用来区分订单来源，手工订单不推送供应商
+  let supplier;
+  try {
+    supplier = homeroots.orderSupplier((Array.isArray(items) ? items : []).map(it => String(it?.sku || '').trim()).filter(Boolean), country);
+  } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
 
   const bal = wallet.getBalance(uid, payCur);
   const allowOverdraft = !!(target.is_admin || target.is_owner);
@@ -869,12 +875,12 @@ router.post('/orders/manual', (req, res) => {
         (user_id, order_no, customer_ref, shop_name, country,
          amazon_amount, amazon_rate_locked,
          real_amount_usd, purchase_amount_usd, purchase_amount_cny, exchange_rate, markup_pct, paypal_rate,
-         distributor_refund, tracking_no, status, paid_currency, paid_amount)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         distributor_refund, tracking_no, status, paid_currency, paid_amount, supplier)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(uid, orderNo, orderNo, shop_name || null, country,
       amzAmt, amazonRateLocked,
       realUsd, displayUsd, displayCny, rate, markup, ppRate,
-      refund, tracking_no || null, st, payCur, deduct);
+      refund, tracking_no || null, st, payCur, deduct, supplier);
     newId = info.lastInsertRowid;
 
     const insItem = db.prepare('INSERT INTO purchase_order_items (order_id, sku, product_name, quantity, unit_price) VALUES (?, ?, ?, ?, ?)');
@@ -1534,6 +1540,8 @@ router.post('/orders/dropxl-template-export', (req, res) => {
   if (conds.length === 0) {
     return res.status(400).json({ error: '请先选择状态 / 搜索 / 时间范围再导出采购模板' });
   }
+  // 这是 DropLJ（DropXL）的采购模板，DropHR 订单不导出
+  conds.push("COALESCE(po.supplier, '') <> 'drophr'");
   const where = 'WHERE ' + conds.join(' AND ');
 
   const orders = db.prepare(`
