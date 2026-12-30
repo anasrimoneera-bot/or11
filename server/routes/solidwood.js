@@ -108,7 +108,7 @@ router.post('/admin/products/:country', authRequired, adminRequired, withUpload(
       if (old > r.stock) addDrop.run(country, r.sku, now.slice(0, 10), old - r.stock);
     }
     db.prepare("DELETE FROM stock_drops WHERE source = 'drophw' AND country = ? AND day < date('now', '-30 day')").run(country);
-  })();
+  }).immediate(); // 先读后写：一开始就拿写锁，否则同步子进程同时在写时会直接报 database is locked
   saveSourceCsv(CODE[country], req.file.buffer);
   const withImg = db.prepare(`SELECT COUNT(*) AS n FROM solidwood_products p JOIN solidwood_images i ON i.sku = p.sku
     WHERE p.country = ?`).get(country).n;
