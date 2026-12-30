@@ -9,6 +9,7 @@ const userMenu = [
   { to: '/products', label: '采购商品' },
   { label: '产品展示', children: [
     { to: '/catalog', label: '亚马逊产品' },
+    { to: '/catalog/bestsellers', label: '爆款分析' },
     { to: '/catalog/phone-cases', label: '定制手机壳' },
     { to: '/catalog/solid-wood-furniture', label: '高端实木家具' },
   ] },
@@ -27,6 +28,7 @@ const adminMenu = [
   { to: '/admin/purchase', label: '采购商品', perm: 'purchase' },
   { label: '产品展示', children: [
     { to: '/admin/catalog', label: '亚马逊产品' },
+    { to: '/admin/catalog/bestsellers', label: '爆款分析' },
     { to: '/admin/catalog/phone-cases', label: '定制手机壳' },
     { to: '/admin/catalog/solid-wood-furniture', label: '高端实木家具' },
   ] },

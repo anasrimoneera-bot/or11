@@ -263,6 +263,77 @@ router.get('/stores', (req, res) => {
   });
 });
 
+// 爆款分析：按最近 N 天供应商库存减少量排名（库存减少 ≈ 卖出）；期间库存没减少的商品不参与。
+// 近 N 天 = 今天（UTC）及之前 N-1 天。上传了总表的国家只排总表里的 SKU（与产品列表一致）。
+const BEST_WINDOWS = [3, 7, 10, 15];
+const Q_LAST_SYNC = db.prepare("SELECT MAX(uploaded_at) AS at FROM inventory_uploads WHERE country = ? AND source = 'api'");
+const Q_DROPS_SINCE = db.prepare('SELECT MIN(day) AS day FROM stock_drops WHERE country = ?');
+const dayCut = (n) => new Date(Date.now() - (n - 1) * 86400000).toISOString().slice(0, 10);
+
+// 排名只在每次同步后变：按 国家 + 最近同步时间 + 日期 缓存，翻页 / 切天数不重算
+const bestCache = new Map();
+function dropRanking(country, hasMaster) {
+  const key = `${country}|${Q_LAST_SYNC.get(country).at}|${dayCut(1)}`;
+  const hit = bestCache.get(country);
+  if (hit && hit.key === key) return hit.rows;
+  const cuts = BEST_WINDOWS.map(dayCut);
+  const rows = db.prepare(`
+    SELECT d.code, ${BEST_WINDOWS.map(n => `SUM(CASE WHEN d.day >= ? THEN d.qty ELSE 0 END) AS d${n}`).join(', ')}
+    FROM stock_drops d
+    ${hasMaster ? 'JOIN country_master_skus m ON m.country = d.country AND m.sku = d.code' : ''}
+    WHERE d.country = ? AND d.day >= ?
+    GROUP BY d.code
+  `).all(...cuts, country, cuts[cuts.length - 1]);
+  bestCache.set(country, { key, rows });
+  return rows;
+}
+
+router.get('/bestsellers', (req, res) => {
+  const country = resolveCountry(req.query.country);
+  if (!country) return res.status(400).json({ error: '请选择国家' });
+  const days = BEST_WINDOWS.includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const hasMaster = !!Q_HAS_MASTER.get(country);
+  const col = `d${days}`;
+  const ranked = dropRanking(country, hasMaster)
+    .filter(r => r[col] > 0)
+    .sort((a, b) => b[col] - a[col] || b.d15 - a.d15 || a.code.localeCompare(b.code));
+  const page = ranked.slice(offset, offset + limit);
+
+  const info = new Map();
+  if (page.length) {
+    db.prepare(`
+      SELECT p.code, p.stock, p.b2b_price,
+             ${hasMaster ? 'COALESCE(m.title, p.name)' : 'p.name'} AS name,
+             ${hasMaster ? 'COALESCE(m.image_url, p.image_url)' : 'p.image_url'} AS image_url
+      FROM dropxl_products p
+      ${hasMaster ? 'LEFT JOIN country_master_skus m ON m.country = p.country AND m.sku = p.code' : ''}
+      WHERE p.country = ? AND p.code IN (${page.map(() => '?').join(',')})
+    `).all(country, ...page.map(r => r.code)).forEach(r => info.set(r.code, r));
+  }
+  const factor = priceFactor(country, req.user.id);
+  res.json({
+    country,
+    days,
+    total: ranked.length,
+    tracked_since: Q_DROPS_SINCE.get(country).day,
+    last_sync: Q_LAST_SYNC.get(country).at,
+    rows: page.map((r, i) => {
+      const p = info.get(r.code) || {};
+      return {
+        rank: offset + i + 1,
+        code: r.code,
+        name: brandText(p.name),
+        image_url: p.image_url || null,
+        stock: p.stock ?? null,
+        price: p.b2b_price != null ? toPrice(p.b2b_price, factor) : null,
+        ...Object.fromEntries(BEST_WINDOWS.map(n => [`d${n}`, r[`d${n}`]])),
+      };
+    }),
+  });
+});
+
 module.exports = router;
 module.exports.resolveCountry = resolveCountry;
 module.exports.priceFactor = priceFactor;
