@@ -15,14 +15,19 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 // 供应商一页最多返回 500 个（要 1000 也只给 500）
 const PAGE_SIZE = Number(process.env.DROPXL_PAGE_SIZE) || 1000;
 const RATE_LIMIT_MS = Number(process.env.DROPXL_SYNC_RATE_MS) || 800; // 重试退避的基数
-// 同一账号两次请求的开始时间至少隔这么久（供应商要求每秒最多 1 次）。一页本身要 1~3 秒，基本不用再等
-const MIN_INTERVAL_MS = Number(process.env.DROPXL_MIN_INTERVAL_MS) || 1000;
 const MAX_RETRY = 4;
+// 503 / 429（供应商限速）：所有国家一起暂停后再试，暂停 10s / 20s / 40s，之后每次 60s，同一页最多 10 次（约 8 分钟）
+const THROTTLE_BASE_MS = Number(process.env.SUPPLIER_THROTTLE_PAUSE_MS) || 10000;
+const MAX_THROTTLES = 10;
+
+// 每次请求前向主进程要时间片（所有国家共用一个节奏，见 server/supplierPacer.js）
+let onGo = null;
+process.on('message', (m) => { if (m && m.type === 'go' && onGo) { const go = onGo; onGo = null; go(); } });
+const waitSlot = () => (process.send ? new Promise((r) => { onGo = r; process.send({ type: 'slot' }); }) : Promise.resolve());
+// 主进程没了（重启 / 部署）就退出，不然会一直等时间片
+process.on('disconnect', () => process.exit(1));
 // 要清 0 的商品超过本国商品的这个比例就不清（多半是这次只返回了一部分）
 const MAX_STALE_SHARE = 0.25;
-
-// 几个国家同时同步时，等别的进程写完再写（默认只等 5 秒，等不到整国同步失败）
-db.pragma('busy_timeout = 30000');
 
 const upsert = db.prepare(`
   INSERT INTO dropxl_products (country, code, b2b_price, stock, image_url, name, category_path, category, uploaded_at)
@@ -51,17 +56,23 @@ function extractImage(p) {
 async function run(msg) {
   const { country, startedBy } = msg;
   const send = (m) => { if (process.send) process.send(m); };
-  let offset = 0, total = null, fetched = 0, upserted = 0, pages = 0, lastStart = 0;
+  let offset = 0, total = null, fetched = 0, upserted = 0, pages = 0;
   const now = new Date().toISOString();
   try {
     while (true) {
-      let data, attempt = 0;
+      let data, attempt = 0, throttles = 0;
       while (true) {
-        const wait = lastStart + MIN_INTERVAL_MS - Date.now();
-        if (wait > 0) await sleep(wait);
-        lastStart = Date.now();
+        await waitSlot();
         try { data = await dropxl.listProducts({ limit: PAGE_SIZE, offset }, country); break; }
         catch (e) {
+          if (e.status === 503 || e.status === 429) {
+            if (throttles >= MAX_THROTTLES) throw e;
+            const pause = Math.min(THROTTLE_BASE_MS * 2 ** throttles++, THROTTLE_BASE_MS * 6);
+            console.warn(`[product-sync] ${country} offset=${offset} 供应商限速（${e.status}），全部国家暂停 ${pause / 1000}s 后再试（第 ${throttles} 次）`);
+            send({ type: 'throttled', ms: pause });
+            send({ type: 'progress', fetched, upserted, total: total ?? fetched, retrying: `供应商限速，第${throttles}次等待` });
+            continue;
+          }
           attempt++;
           if (attempt > MAX_RETRY) throw e;
           const wait = RATE_LIMIT_MS * Math.pow(2, attempt);

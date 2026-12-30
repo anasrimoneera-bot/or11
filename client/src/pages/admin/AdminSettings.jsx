@@ -224,7 +224,7 @@ function AutoSyncCard() {
   }, []);
   const trigger = async () => {
     if (status?.busy) return alert('上一轮同步还在跑，请稍后');
-    if (!confirm('立即触发一次完整同步（商品 + 订单状态）？\n各国同时同步，每个账号 1 秒/请求限速，全部约 1 小时。')) return;
+    if (!confirm('立即触发一次完整同步（商品 + 订单状态）？\n各国同时同步，供应商限速所有国家合计 1 秒/请求，全部约 2 小时。')) return;
     setTriggering(true);
     try {
       await api.post('/admin/auto-sync-now');

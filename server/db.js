@@ -7,6 +7,10 @@ const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'erp.d
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const db = new Database(DB_PATH);
+// 子进程（server/workers/*.js）等别的进程写完再写，最多 30 秒：几个同步 / 导入子进程同时写库时，
+// 默认 5 秒等不到会在启动建表这一步就报 database is locked 退出。主进程保持默认 5 秒（同步库，等锁会卡住整站）。
+// 按入口脚本判断，不用 process.send（pm2 下主进程也可能有 IPC）
+if (/[\\/]workers[\\/][^\\/]+\.js$/.test(require.main?.filename || '')) db.pragma('busy_timeout = 30000');
 db.pragma('journal_mode = WAL');
 
 db.exec(`

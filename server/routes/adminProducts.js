@@ -12,6 +12,7 @@ const { brandText } = require('../brand');
 const { setAudit } = require('../middleware/audit');
 const { displayPath } = require('../categoryI18n');
 const { MASTER_FORMAT } = require('../masterFormat');
+const supplierPacer = require('../supplierPacer');
 
 const router = express.Router();
 // 商品库存价格管理：店主 + 管理员可访问（分销商无 admin 权限，进不来）
@@ -99,6 +100,16 @@ function runCountryApiSync(country, job) {
     let settled = false;
     worker.on('message', (m) => {
       if (!m) return;
+      // 每次请求供应商前要时间片（所有国家共用一个节奏，见 supplierPacer.js）
+      if (m.type === 'slot') {
+        supplierPacer.request(() => { if (worker.connected) worker.send({ type: 'go' }); });
+        return;
+      }
+      // 供应商返回 503 / 429：所有国家一起暂停
+      if (m.type === 'throttled') {
+        supplierPacer.pause(m.ms);
+        return;
+      }
       if (m.type === 'progress') {
         job.fetched = m.fetched;
         job.upserted = m.upserted;

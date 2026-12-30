@@ -1,6 +1,6 @@
 // 自动同步调度器
 // 每 6 小时跑一次：
-//   1. 所有已配置 token 的国家做商品库存 API 同步（各国是不同账号，同时跑；每个账号自己限速 1 秒/请求）
+//   1. 所有已配置 token 的国家做商品库存 API 同步（几个国家同时跑，请求由 supplierPacer 统一限速）
 //   2. 用每个国家凭据同步该国订单的发货状态/跟踪号
 //
 // 状态写到内存 lastRun，供 GET /admin/auto-sync-status 查询给店主看
@@ -11,7 +11,8 @@ const db = require('./db');
 const { getSetting, setSetting } = require('./settings');
 
 const INTERVAL_MS = 6 * 3600 * 1000;
-// 同时同步商品的国家数（供应商限速报错多时可以调小）
+// 同时同步商品的国家数。供应商按来源 IP 限速，所有国家的请求由 supplierPacer 统一排队（默认 1 秒 1 次），
+// 同时跑只是让请求不空等（一页要 1-3 秒）；至少 3 个才能把 1 秒 1 次用满
 const PRODUCT_SYNC_CONCURRENCY = Math.max(1, Number(process.env.PRODUCT_SYNC_CONCURRENCY) || 6);
 const FIRST_RUN_DELAY_MS = 60 * 1000;  // 全新部署(从未跑过)时，启动 1 分钟后初始化一次
 const LAST_RUN_KEY = 'auto_sync_last_run_at'; // 持久化上次运行时间，重启不丢，按真实间隔调度
@@ -67,7 +68,7 @@ async function runOnce(reason = 'scheduled') {
       console.error('[scheduler] 汇率更新异常:', e.message);
     }
 
-    // 1) 商品库存 API 同步：最多 PRODUCT_SYNC_CONCURRENCY 个国家同时跑（每国一个子进程，约 30-50 分钟）
+    // 1) 商品库存 API 同步：最多 PRODUCT_SYNC_CONCURRENCY 个国家同时跑（每国一个子进程，每国约 1120 页）
     const accounts = db.prepare(`
       SELECT country FROM dropxl_accounts
       WHERE enabled = 1 AND token IS NOT NULL AND length(token) > 0
