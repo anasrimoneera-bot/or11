@@ -5,12 +5,12 @@ const products = [];
 export default function PhoneCases() {
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">📱 定制手机壳</h1>
+      <h1 className="text-2xl font-bold">📱 SnapsakeCase</h1>
 
       {products.length === 0 ? (
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
           <div className="text-5xl mb-3">📱</div>
-          <div>定制手机壳产品资料准备中，图片和名称上线后在此展示</div>
+          <div>SnapsakeCase 产品资料准备中，图片和名称上线后在此展示</div>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">

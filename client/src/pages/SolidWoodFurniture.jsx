@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api';
+import BestsellerPanel, { ViewTabs } from '../components/BestsellerPanel.jsx';
 
-// 高端实木家具：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品、随机选品生成选品码
+// DropHW（高端实木家具）：管理员 / BOSS 上传各国供应商 CSV 和图片 ZIP，所有人在这里看产品、随机选品生成选品码
 const COUNTRIES = ['美国', '英国'];
+const BEST_COUNTRIES = [{ name: '美国', code: 'US' }, { name: '英国', code: 'UK' }];
 const PAGE_SIZE = 50;
 
 export default function SolidWoodFurniture() {
@@ -14,6 +16,7 @@ export default function SolidWoodFurniture() {
   const inStock = sp.get('stock') === '1';
   const onlyMissing = sp.get('missing') === '1';
   const page = Number(sp.get('page')) || 0;
+  const bestView = sp.get('view') === 'best';
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) {
@@ -66,7 +69,7 @@ export default function SolidWoodFurniture() {
     setRandom({ n: Math.min(n, pool), q: q.trim(), in_stock: inStock, label: scopeLabel });
   };
   const makePick = async () => {
-    const name = prompt('给这批选品起个名字（可留空）：', `高端实木家具 ${random.label}`);
+    const name = prompt('给这批选品起个名字（可留空）：', `DropHW ${random.label}`);
     if (name === null) return;
     setPicking(true);
     try {
@@ -83,9 +86,25 @@ export default function SolidWoodFurniture() {
     }
   };
 
+  const header = (
+    <div className="flex items-center gap-3 flex-wrap">
+      <h1 className="text-2xl font-bold">🪵 DropHW</h1>
+      <ViewTabs best={bestView} onChange={(v) => update({ view: v ? 'best' : null })} />
+    </div>
+  );
+  if (bestView) {
+    return (
+      <div className="space-y-4">
+        {header}
+        <BestsellerPanel source="drophw" countries={BEST_COUNTRIES} currency={{ 美国: '$', 英国: '£' }}
+          detailHref={(sku, cc) => `${detailBase}/${cc}/${encodeURIComponent(sku)}`} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">🪵 高端实木家具</h1>
+      {header}
       {isAdmin && <UploadPanel country={country} onDone={() => setReload(n => n + 1)} />}
 
       <div className="bg-white rounded-xl shadow p-3 flex flex-col sm:flex-row sm:items-center gap-2">
@@ -132,7 +151,7 @@ export default function SolidWoodFurniture() {
       ) : rows.length === 0 ? (
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
           <div className="text-5xl mb-3">🪑</div>
-          <div>{data.rows.length ? '没有符合条件的产品' : `${country}还没有高端实木家具产品`}</div>
+          <div>{data.rows.length ? '没有符合条件的产品' : `${country}还没有 DropHW 产品`}</div>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -241,7 +260,7 @@ function UploadPanel({ country, onDone }) {
       </div>
       <div className="text-xs text-gray-500">
         每个 SKU 一个 ZIP，ZIP 文件名就是 SKU（IN1830.zip），可一次选多个；同一 SKU 再传会整组替换。
-        导入产品表会替换{country}的全部高端实木家具产品，不影响 DropXL 商品。
+        导入产品表会替换{country}的全部 DropHW 产品，不影响 DropLJ 商品。和上一份表相比库存减少的数量会记入爆款分析。
       </div>
       {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
     </div>

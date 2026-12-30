@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api';
+import BestsellerPanel, { ViewTabs } from '../components/BestsellerPanel.jsx';
 
 // 产品展示：按国家浏览可售商品（名称 / 分类 / 主图 / 库存 / 采购价）。
 // 价格为后端算好的采购价（已含加价），页面不涉及 B2B 原价。
@@ -23,6 +24,7 @@ export default function Catalog() {
   const store = sp.get('store') || ''; // 店铺上架状态：AI 工具回传的店铺名
   const unlisted = !!store && sp.get('unl') === '1'; // 只看该店铺未上架
   const wantGroup = sp.get('flat') !== '1'; // 默认按父子关系合并（同一 F-SKU 的子体一张卡片）；flat=1 一个 SKU 一张
+  const bestView = sp.get('view') === 'best';
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) {
@@ -193,10 +195,22 @@ export default function Catalog() {
     return [...chain.map((n, i) => ({ node: n, depth: i })), ...(cur?.children || []).map(n => ({ node: n, depth: chain.length }))];
   }, [tree, category]);
 
+  const title = <h1 className="text-2xl font-bold">🛍️ DropLJ</h1>;
+  const viewTabs = <ViewTabs best={bestView} onChange={(v) => update({ view: v ? 'best' : null })} />;
+  if (bestView) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 flex-wrap">{title}{viewTabs}</div>
+        <BestsellerPanel source="droplj" countries={countries} currency={currencySymbol}
+          detailHref={(sku, cc) => `${base}/${cc}/${encodeURIComponent(sku)}`} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">🛍️ 亚马逊产品</h1>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap">{title}{viewTabs}</div>
         <button onClick={() => setPanel(v => !v)} className="btn btn-ghost border text-sm">🎯 选品上架 / 同步码</button>
       </div>
       {panel && <ShelfPanel onClose={() => setPanel(false)} />}
