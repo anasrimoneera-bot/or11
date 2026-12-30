@@ -448,6 +448,17 @@ db.exec(`CREATE TABLE IF NOT EXISTS master_recycle (
 db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle ON master_recycle(country, deleted_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle_batch ON master_recycle(batch_id, sku)');
 
+// 爆款分析：每次 API 同步库存时，记下每个 SKU 比上次同步少了多少（按 UTC 日期累计，只记减少）。
+// 供应商下架被清 0 的不记；只保留最近 30 天。
+db.exec(`CREATE TABLE IF NOT EXISTS stock_drops (
+  country TEXT NOT NULL,
+  code TEXT NOT NULL,
+  day TEXT NOT NULL,
+  qty INTEGER NOT NULL,
+  PRIMARY KEY (country, code, day)
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_stock_drops_day ON stock_drops(country, day)');
+
 // 首次启动：把 .env 的 DROPXL_API_EMAIL / DROPXL_API_TOKEN 作为美国账户种子数据
 // （DropXL 每个国家独立账户独立 token，初版只配置了美国）
 (function seedUsDropxlAccount() {

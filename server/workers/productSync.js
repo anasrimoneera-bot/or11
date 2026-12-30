@@ -42,6 +42,14 @@ const upsert = db.prepare(`
     uploaded_at = excluded.uploaded_at
 `);
 
+// 爆款分析：库存比上次同步少了就按天累计减少量（新商品、补货、库存不变都不记）
+const qOldStock = db.prepare('SELECT stock FROM dropxl_products WHERE country = ? AND code = ?');
+const addDrop = db.prepare(`
+  INSERT INTO stock_drops (country, code, day, qty) VALUES (?, ?, ?, ?)
+  ON CONFLICT(country, code, day) DO UPDATE SET qty = stock_drops.qty + excluded.qty
+`);
+const DROP_KEEP_DAYS = 30;
+
 function extractImage(p) {
   const candidates = [p.image, p.image_url, p.main_image, p.thumbnail, p.picture, p.img];
   for (const v of candidates) if (v && typeof v === 'string') return v;
@@ -58,6 +66,7 @@ async function run(msg) {
   const send = (m) => { if (process.send) process.send(m); };
   let offset = 0, total = null, fetched = 0, upserted = 0, pages = 0;
   const now = new Date().toISOString();
+  const day = now.slice(0, 10);
   try {
     while (true) {
       let data, attempt = 0, throttles = 0;
@@ -91,7 +100,11 @@ async function run(msg) {
           if (!p.code) continue;
           // 名称 / 分类去供应商品牌字样后再入库
           const catPath = p.category_path ? brandText(p.category_path) : null;
-          upsert.run(country, String(p.code), Number(p.price) || 0, Number(p.quantity) || 0, extractImage(p),
+          const code = String(p.code);
+          const stock = Number(p.quantity) || 0;
+          const old = qOldStock.get(country, code);
+          if (old && old.stock > stock) addDrop.run(country, code, day, old.stock - stock);
+          upsert.run(country, code, Number(p.price) || 0, stock, extractImage(p),
             p.name ? brandText(p.name) : null, catPath, catPath ? catPath.split('/')[0].trim() : null, now);
           upserted++;
         }
@@ -132,6 +145,7 @@ async function run(msg) {
       VALUES (?, NULL, NULL, ?, ?, ?, ?, 'api')
     `).run(country, totalCount, inStock, startedBy, now);
     refreshCategoryStats(db, country);
+    db.prepare("DELETE FROM stock_drops WHERE country = ? AND day < date('now', ?)").run(country, `-${DROP_KEEP_DAYS} day`);
     send({ type: 'done', in_stock: inStock, total: totalCount, fetched, upserted, zeroed });
     process.exit(0);
   } catch (e) {
