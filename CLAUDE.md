@@ -125,6 +125,7 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - 爆款分析（`components/BestsellerPanel.jsx`，嵌在 DropLJ / DropHW / DropHR 页里，网址 `view=best`；SnapsakeCase 没有）：`stock_drops(source, country, code, day, qty)` 记每次库存更新比上次少了多少（新品、补货、供应商下架清 0 都不记，保留 30 天）。DropLJ 在 API 同步时记，DropHW 在导入 CSV 时记，DropHR 在查价格库存时记。`GET /api/catalog/bestsellers?source=` 按近 3/7/10/15 天排名。
 - DropHR（`homeroots.js` + `homerootsJobs.js` + `workers/homerootsSync.js` + `routes/homeroots.js`）：只有美国。Personal Access Token 存 settings `homeroots_token`，**只写不读**（接口只返回末 4 位）。同步：产品列表（每页 50）存资料 → 逐个 `inventory/info/{ocid}` 取价格库存（默认 500ms/次，限速 / 5xx 退避重试），和 DropLJ 的调度分开跑，系统设置开了自动同步才跑（每轮跑完隔 1 小时）。
 - DropHR 的 SKU = `HR` + ocid（和 DropLJ 的纯数字 SKU 区分）。进货价 = 当前价（促销期内用促销价）+ 运费，再按美国的增值税 / 国家加价 / 用户加价算。订单 `purchase_orders.supplier = 'drophr'`（NULL = DropLJ）：单个下单、批量导入、手工订单按 SKU 判断，同一订单不能混来源，只能发美国。确认采购时推送 HomeRoots（PO = 订单号，没配 Token 就不推送、照常确认），发票号存 `dropxl_order_id`；之后每轮同步按 PO 查状态 / 跟踪号，供应商取消自动退款。DropLJ 采购模板导出排除 DropHR 订单。售后一键发供应商邮件目前只对 DropLJ。
+- **DropHR 暂不接入 AI 工具**（BOSS 要求：对接流程跑通、优化好之后再接）：DropHR 页没有随机选品 / 选品码，`shelf.js` 选品码只认 DropLJ（`buildScope`）和 DropHW（`solidwood`），库存价格表 / 销售总表也不含 DropHR；AI 工具服务端不要读 `homeroots_products`。
 
 ### 自动同步（`scheduler.js` + `workers/productSync.js` / `orderSync.js`）
 - 供应商接口实测（2026-12）：商品一页最多 500 个（要 1000 也只给 500），美国账号 55.9 万个 ≈ 1120 页，一页 1-3 秒；`updated_at_gteq` / `is_active_eq` 筛选**不生效**（总数不变），`products.csv` 返回的也是同样的 JSON 分页，只能全量翻页。**订单接口不认 `offset` / `limit`**，每次返回日期范围内的全部订单。
