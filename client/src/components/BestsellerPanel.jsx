@@ -49,6 +49,10 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
 
   const pages = Math.max(1, Math.ceil((data?.total || 0) / PAGE_SIZE));
   const rows = data?.rows || [];
+  // 已累计几天的数据（UTC 日期，含今天）。不满所选天数时就按已有的天数累计，每天滚动补满
+  const trackedDays = data?.tracked_since
+    ? Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(data.tracked_since)) / 86400000) + 1
+    : 0;
 
   return (
     <div className="space-y-4">
@@ -67,10 +71,15 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
           ))}
         </div>
         <div className="text-xs text-gray-500 sm:ml-auto">
-          {data?.tracked_since ? `库存变化从 ${data.tracked_since} 开始记录` : ''}
+          {trackedDays > 0 ? `已累计 ${trackedDays} 天数据（${data.tracked_since} 起）` : ''}
           {data?.last_sync ? ` · 库存最近更新 ${new Date(data.last_sync).toLocaleString()}` : ''}
         </div>
       </div>
+      {trackedDays > 0 && days > trackedDays && (
+        <div className="text-xs text-gray-500 -mt-2">
+          目前只有 {trackedDays} 天的数据，「近 {days} 天」先按这 {trackedDays} 天累计排名，之后每天滚动累计，满 {days} 天后按最近 {days} 天计算。
+        </div>
+      )}
 
       {error && <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3">{error}</div>}
       {loading && !data && <div className="p-6 text-center text-gray-400">加载中...</div>}
@@ -78,7 +87,7 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
           {data.tracked_since
             ? `近 ${days} 天 ${country} 没有库存减少的商品`
-            : '还没有库存变化记录：每次更新供应商库存时记录减少量，下次更新后开始有数据，满 15 天后各时间段排名才完整'}
+            : '还没有库存变化记录：每次更新供应商库存时记录减少量，下次更新后就开始显示排名，之后按天滚动累计'}
         </div>
       )}
 
