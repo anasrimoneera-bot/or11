@@ -86,9 +86,19 @@ router.post('/admin/test', settingsPerm, async (req, res) => {
   if (!hr.hasApi()) return res.status(400).json({ ok: false, error: '请先填写 Personal Access Token' });
   const c = hr.config();
   try {
-    const data = await hr.listProducts({ page: 1, ...(c.categoryIds[0] ? { category_id: c.categoryIds[0] } : {}), ...(c.statuses[0] ? { status: c.statuses[0] } : {}) });
-    const items = Array.isArray(data?.data) ? data.data : [];
-    res.json({ ok: true, total: data?.meta?.total ?? items.length, sample: items[0]?.title || null });
+    // 产品列表必须带 分类 + 等级：没填分类就用分类树里的，依次试各等级，找到有产品的为止（最多 6 次请求）
+    const cats = c.categoryIds.length
+      ? c.categoryIds.map(id => ({ id, name: '' }))
+      : hr.leafCategories(await hr.categoryTree());
+    if (!cats.length) return res.json({ ok: false, error: '取不到 HomeRoots 分类，请在下面填要同步的分类 ID' });
+    let found = null;
+    for (const status of c.statuses.length ? c.statuses : hr.STATUSES) {
+      const data = await hr.listProducts({ page: 1, category_id: cats[0].id, status });
+      const items = Array.isArray(data?.data) ? data.data : [];
+      found = { status, total: data?.meta?.total ?? items.length, sample: items[0]?.title || null };
+      if (items.length) break;
+    }
+    res.json({ ok: true, categories: cats.length, category: cats[0], ...found });
   } catch (e) {
     res.json({ ok: false, error: e.message });
   }
