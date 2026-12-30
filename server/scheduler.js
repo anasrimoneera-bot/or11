@@ -1,6 +1,6 @@
 // 自动同步调度器
 // 每 6 小时跑一次：
-//   1. 所有已配置 token 的国家做商品库存 API 同步（serial，避免限速冲突）
+//   1. 所有已配置 token 的国家做商品库存 API 同步（各国是不同账号，同时跑；每个账号自己限速 1 秒/请求）
 //   2. 用每个国家凭据同步该国订单的发货状态/跟踪号
 //
 // 状态写到内存 lastRun，供 GET /admin/auto-sync-status 查询给店主看
@@ -11,6 +11,8 @@ const db = require('./db');
 const { getSetting, setSetting } = require('./settings');
 
 const INTERVAL_MS = 6 * 3600 * 1000;
+// 同时同步商品的国家数（供应商限速报错多时可以调小）
+const PRODUCT_SYNC_CONCURRENCY = Math.max(1, Number(process.env.PRODUCT_SYNC_CONCURRENCY) || 6);
 const FIRST_RUN_DELAY_MS = 60 * 1000;  // 全新部署(从未跑过)时，启动 1 分钟后初始化一次
 const LAST_RUN_KEY = 'auto_sync_last_run_at'; // 持久化上次运行时间，重启不丢，按真实间隔调度
 
@@ -65,20 +67,19 @@ async function runOnce(reason = 'scheduled') {
       console.error('[scheduler] 汇率更新异常:', e.message);
     }
 
-    // 1) 商品库存 API 同步（按 country 串行，每国 ~10 分钟）
+    // 1) 商品库存 API 同步：最多 PRODUCT_SYNC_CONCURRENCY 个国家同时跑（每国一个子进程，约 30-50 分钟）
     const accounts = db.prepare(`
       SELECT country FROM dropxl_accounts
       WHERE enabled = 1 AND token IS NOT NULL AND length(token) > 0
       ORDER BY country
     `).all();
-    console.log(`[scheduler] sync products for ${accounts.length} countries:`, accounts.map(a => a.country).join(','));
-    for (const { country } of accounts) {
+    console.log(`[scheduler] sync products for ${accounts.length} countries (${PRODUCT_SYNC_CONCURRENCY} at a time):`, accounts.map(a => a.country).join(','));
+    const syncCountry = async (country) => {
       // 该国如有手动同步任务在跑，则跳过（让手动任务完成）
       const existing = apiSyncJobs.get(country);
       if (existing?.status === 'running' || existing?.status === 'pending') {
-        result.products.push({ country, skipped: true, reason: 'manual job in progress' });
         console.log(`[scheduler] skip ${country} products: manual sync in progress`);
-        continue;
+        return { country, skipped: true, reason: 'manual job in progress' };
       }
       const job = {
         status: 'running', country, startedBy: 'scheduler',
@@ -88,12 +89,23 @@ async function runOnce(reason = 'scheduled') {
       apiSyncJobs.set(country, job);
       try {
         await runCountryApiSync(country, job);
-        result.products.push({ country, ok: true, in_stock: job.in_stock, fetched: job.fetched });
+        const mins = ((Date.now() - new Date(job.startedAt).getTime()) / 60000).toFixed(1);
+        console.log(`[scheduler] ${country} products ${job.status} in ${mins} min${job.error ? `: ${job.error}` : ''}`);
+        return { country, ok: job.status === 'done', in_stock: job.in_stock, fetched: job.fetched, ...(job.error ? { error: job.error } : {}) };
       } catch (e) {
-        result.products.push({ country, ok: false, error: String(e.message || e) });
         console.error(`[scheduler] ${country} products sync failed:`, e.message);
+        return { country, ok: false, error: String(e.message || e) };
       }
-    }
+    };
+    const queue = accounts.map(a => a.country);
+    const byCountry = new Map();
+    await Promise.all(Array.from({ length: Math.min(PRODUCT_SYNC_CONCURRENCY, queue.length) }, async () => {
+      while (queue.length) {
+        const country = queue.shift();
+        byCountry.set(country, await syncCountry(country));
+      }
+    }));
+    for (const { country } of accounts) result.products.push(byCountry.get(country));
 
     // 2) 订单状态同步：先同步默认 .env 账号，再按 country 串行
     try {

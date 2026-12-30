@@ -53,15 +53,22 @@ async function run(msg) {
     const since = new Date(Date.now() - sinceDays * 86400 * 1000).toISOString().slice(0, 10);
     const PAGE = 500;
     const RATE_MS = 1100;
-    let offset = 0, totalFetched = 0, updated = 0, notFound = 0;
+    const MAX_PAGES = 200;
+    // 供应商的订单接口不认 offset / limit（每次都返回日期范围内的全部订单）：
+    // 只按「这一页没有新订单」判断拉完，否则订单多于 500 个的国家会一直重复拉同一批，直到接口报错
+    const seen = new Set();
+    let offset = 0, totalFetched = 0, updated = 0, notFound = 0, pages = 0;
     while (true) {
       const data = await dropxl.listOrders({ submitted_at_gteq: since, limit: PAGE, offset }, country);
       const wraps = Array.isArray(data) ? data : (data?.orders || data?.items || []);
       if (wraps.length === 0) break;
+      let fresh = 0;
       for (const wrap of wraps) {
         const o = wrap?.order || wrap;
         const rawId = String(o.id || o.order_id || '').trim();
-        if (!rawId) continue;
+        if (!rawId || seen.has(rawId)) continue;
+        seen.add(rawId);
+        fresh++;
         // 末尾数字段：去掉 "B2BDS" 前缀拿到纯数字核心(注意不能用 \D 全删，"B2BDS" 里的 2 会混进来)
         const numId = (rawId.match(/\d+$/) || [''])[0] || rawId;
         const ref = String(o.customer_order_reference || '').trim();
@@ -77,8 +84,8 @@ async function run(msg) {
         for (const ord of wasActive) refundOrderBalance(ord, '供应商取消订单退款');
         if (r.changes > 0) updated++; else notFound++;
       }
-      totalFetched += wraps.length;
-      if (wraps.length < PAGE) break;
+      totalFetched += fresh;
+      if (!fresh || wraps.length < PAGE || ++pages >= MAX_PAGES) break;
       offset += PAGE;
       await new Promise(r => setTimeout(r, RATE_MS));
     }

@@ -120,6 +120,13 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - 详情 `GET /api/catalog/item` 多返回 `color` / `size` / `family`（同组全部子体：SKU、颜色、尺寸、主图、库存、算好的价格）。详情页显示颜色（带图）/ 尺寸 / 全部款式，点哪款就换成它的图片、价格、库存、描述（`navigate replace`，「返回上一页」回列表）。颜色、尺寸都一样但标题有别的区别（如 2 区 / 3 区）的子体在「全部款式」里点。
 - 「🎲 随机选 N 个产品」：筛选条件带 `by_family`，`shelf.js` 随机抽 N 个 F-SKU，选品码里带上它们在范围内的全部子体。
 
+### 自动同步（`scheduler.js` + `workers/productSync.js` / `orderSync.js`）
+- 供应商接口实测（2026-12）：商品一页最多 500 个（要 1000 也只给 500），美国账号 55.9 万个 ≈ 1120 页，一页 1-3 秒；`updated_at_gteq` / `is_active_eq` 筛选**不生效**（总数不变），`products.csv` 返回的也是同样的 JSON 分页，只能全量翻页。**订单接口不认 `offset` / `limit`**，每次返回日期范围内的全部订单。
+- 订单同步：只按「这一页有没有新订单」判断拉完（`seen` 去重，最多 200 页）。原来按「一页不满 500 个才停」，德国 90 天 596 单 → 同一批无限重拉直到接口偶尔报错，整轮自动同步被拖到 7-17 小时。
+- 商品同步：同一账号两次请求的开始时间至少隔 `MIN_INTERVAL_MS`（默认 1 秒，供应商要求每秒最多 1 次），不再每页后固定再等 0.8 秒。各国是不同账号，调度器同时跑 `PRODUCT_SYNC_CONCURRENCY`（环境变量，默认 6）个国家，每国一个子进程，worker 连接 `busy_timeout = 30000`（几个进程同时写库时等锁，默认 5 秒等不到整国失败）。
+- 拉全一国（拿到 `pagination.total`）后，**这次和上一次成功同步都没返回**的商品库存清 0（供应商下架）。只看这一次不够：按 offset 翻页时供应商中途删商品，后面的前移，被跳过的其实还在。要清的超过本国商品 25%、或没拉全、或该国第一次 API 同步，都不清。
+- 「一键同步全部国家」（`/sync-all`）仍逐个国家跑；调度器（每 6 小时 + 系统设置「立即同步」）才是同时跑。
+
 ### 用户单独加价（`server/userMarkup.js`）
 - 分销商价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)。`users.user_markup_pct`（NULL = 没设）只有 BOSS 能设（`PUT /api/admin/users/:id/markup`，ownerRequired）；`users.user_markup_enabled` 管理员可开关（`PUT /api/admin/users/:id/markup-enabled`），没设 % 不能开，清除 % 会顺带关掉。旧的 `users.markup_pct`（DEFAULT 30）从没用过，不要复用。
 - 生效位置：产品展示价格（catalog）、单个下单（orders）、批量导入预览 + 提交（batchOrders）、分销商下载的库存价格表（inventory → 子进程收 `userPct`）。按**当前登录用户**算（代我选品也按看的人自己）。
