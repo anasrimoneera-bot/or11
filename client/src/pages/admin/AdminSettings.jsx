@@ -697,11 +697,19 @@ function HomerootsCard() {
       {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
       <div className="text-xs text-gray-500 space-y-1 border-t pt-3">
         <div>已同步产品 {s.total || 0} 个，有库存 {s.in_stock || 0} 个</div>
-        {s.running && <div className="text-brand">同步中：{s.running.phase === 'list' ? '产品列表' : '价格库存'} {s.running.done}{s.running.total ? ` / ${s.running.total}` : ''}</div>}
+        {s.running && (
+          <div className="text-brand">
+            {s.running.phase === 'list'
+              ? `同步中：产品列表，已取 ${s.running.done} 个${s.running.combos ? `（分类 × 等级 第 ${s.running.combo} / ${s.running.combos} 组）` : ''}`
+              : `同步中：价格库存 ${s.running.done}${s.running.total ? ` / ${s.running.total}` : ''}`}
+          </div>
+        )}
         {last && (
           <div className={last.ok ? '' : 'text-red-600'}>
             上次同步 {new Date(last.finished_at).toLocaleString()}：
-            {last.ok ? `产品 ${last.products} 个，价格库存 ${last.checked} 个${last.failed ? `（失败 ${last.failed}）` : ''}` : `失败：${last.error}`}
+            {last.ok
+              ? `产品 ${last.products} 个，价格库存 ${last.checked} 个${last.failed ? `（失败 ${last.failed}）` : ''}${last.list_failed ? `；${last.list_failed} / ${last.combos} 组分类重试后仍失败，已跳过` : ''}`
+              : `失败：${last.error}`}
             {last.orders?.checked ? `；订单状态 ${last.orders.checked} 单` : ''}
           </div>
         )}

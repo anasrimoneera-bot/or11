@@ -32,7 +32,8 @@ function client() {
   const { token, base } = config();
   return axios.create({
     baseURL: `${base}/api`,
-    timeout: 30000,
+    // 产品列表一页 50 个带完整描述，HomeRoots 有时 30 秒还没返回
+    timeout: Number(process.env.HOMEROOTS_TIMEOUT_MS) || 90000,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
   });
 }
@@ -46,8 +47,11 @@ function apiError(e) {
     const detail = Object.entries(d.errors).map(([k, v]) => `${k}：${[].concat(v).join(' ')}`).join('；');
     if (detail) msg += `（${detail.slice(0, 300)}）`;
   }
-  const err = new Error(e.response ? `HomeRoots ${e.response.status}：${msg}` : `HomeRoots 连接失败：${msg}`);
+  const auth = e.response && [401, 403].includes(e.response.status) ? '（Token 无效或没有这个接口的权限）' : '';
+  const err = new Error(e.response ? `HomeRoots ${e.response.status}：${msg}${auth}` : `HomeRoots 连接失败：${msg}`);
   err.status = e.response?.status;
+  // 超时 / 断网（没有响应）、限速、服务器临时故障：等一会儿可以再试
+  err.retryable = !e.response || [408, 429, 500, 502, 503, 504].includes(e.response.status);
   return err;
 }
 const call = (fn) => fn(client()).then(r => r.data, (e) => { throw apiError(e); });
