@@ -109,7 +109,9 @@ async function run(msg) {
           upserted++;
         }
       });
-      tx(items);
+      // 一开始就拿写锁（BEGIN IMMEDIATE）：事务里先读旧库存再写，普通 BEGIN 时别的国家子进程先写了，
+      // 这里升级写锁会直接报 database is locked（不等 busy_timeout）
+      tx.immediate(items);
       fetched += items.length;
       // 每 20 页主动做一次 PASSIVE checkpoint，把 WAL 折回主库，避免一次全量同步
       // (55 万行 / 15-20 分钟) 期间 WAL 无限增长。WAL 过大时主进程的其它查询(订单等)
