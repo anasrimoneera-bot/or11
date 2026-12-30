@@ -5,6 +5,7 @@ const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
 const { displayPath, zhLeaf, zhPath } = require('../categoryI18n');
 const { buildScope, Q_HAS_MASTER, FAMILY_KEY } = require('../catalogScope');
+const { imageUrls: solidwoodImages } = require('../solidwood');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
@@ -264,67 +265,92 @@ router.get('/stores', (req, res) => {
 });
 
 // 爆款分析：按最近 N 天供应商库存减少量排名（库存减少 ≈ 卖出）；期间库存没减少的商品不参与。
-// 近 N 天 = 今天（UTC）及之前 N-1 天。上传了总表的国家只排总表里的 SKU（与产品列表一致）。
+// 近 N 天 = 今天（UTC）及之前 N-1 天。每个供货来源分开排，只排该来源产品列表里还在的商品。
 const BEST_WINDOWS = [3, 7, 10, 15];
 const Q_LAST_SYNC = db.prepare("SELECT MAX(uploaded_at) AS at FROM inventory_uploads WHERE country = ? AND source = 'api'");
-const Q_DROPS_SINCE = db.prepare('SELECT MIN(day) AS day FROM stock_drops WHERE country = ?');
+const Q_HW_UPDATED = db.prepare('SELECT MAX(updated_at) AS at FROM solidwood_products WHERE country = ?');
+const Q_DROPS_SINCE = db.prepare('SELECT MIN(day) AS day FROM stock_drops WHERE source = ? AND country = ?');
 const dayCut = (n) => new Date(Date.now() - (n - 1) * 86400000).toISOString().slice(0, 10);
+const inList = (codes) => codes.map(() => '?').join(',');
 
-// 排名只在每次同步后变：按 国家 + 最近同步时间 + 日期 缓存，翻页 / 切天数不重算
+// lastChange：库存最近一次更新的时间（排名缓存键）；scopeJoin：只排列表里还在的商品；info：当前页商品资料
+const BEST_SOURCES = {
+  droplj: {
+    countries: Object.keys(COUNTRY_TO_CODE),
+    lastChange: (country) => Q_LAST_SYNC.get(country).at,
+    scopeJoin: (country) => (Q_HAS_MASTER.get(country) ? 'JOIN country_master_skus m ON m.country = d.country AND m.sku = d.code' : ''),
+    info: (country, codes) => {
+      const hasMaster = !!Q_HAS_MASTER.get(country);
+      return db.prepare(`
+        SELECT p.code, p.stock, p.b2b_price,
+               ${hasMaster ? 'COALESCE(m.title, p.name)' : 'p.name'} AS name,
+               ${hasMaster ? 'COALESCE(m.image_url, p.image_url)' : 'p.image_url'} AS image_url
+        FROM dropxl_products p
+        ${hasMaster ? 'LEFT JOIN country_master_skus m ON m.country = p.country AND m.sku = p.code' : ''}
+        WHERE p.country = ? AND p.code IN (${inList(codes)})
+      `).all(country, ...codes).map(r => ({ ...r, name: brandText(r.name) }));
+    },
+  },
+  drophw: {
+    countries: ['美国', '英国'],
+    lastChange: (country) => Q_HW_UPDATED.get(country).at,
+    scopeJoin: () => 'JOIN solidwood_products m ON m.country = d.country AND m.sku = d.code',
+    info: (country, codes) => db.prepare(`
+      SELECT p.sku AS code, p.title AS name, p.stock, p.price AS b2b_price, i.files
+      FROM solidwood_products p LEFT JOIN solidwood_images i ON i.sku = p.sku
+      WHERE p.country = ? AND p.sku IN (${inList(codes)})
+    `).all(country, ...codes).map(({ files, ...r }) => ({ ...r, image_url: solidwoodImages(r.code, files)[0] || null })),
+  },
+};
+
+// 排名只在库存更新后变：按 来源 + 国家 + 最近更新时间 + 日期 缓存，翻页 / 切天数不重算
 const bestCache = new Map();
-function dropRanking(country, hasMaster) {
-  const key = `${country}|${Q_LAST_SYNC.get(country).at}|${dayCut(1)}`;
-  const hit = bestCache.get(country);
+function dropRanking(source, country) {
+  const src = BEST_SOURCES[source];
+  const key = `${src.lastChange(country)}|${dayCut(1)}`;
+  const hit = bestCache.get(`${source}|${country}`);
   if (hit && hit.key === key) return hit.rows;
   const cuts = BEST_WINDOWS.map(dayCut);
   const rows = db.prepare(`
     SELECT d.code, ${BEST_WINDOWS.map(n => `SUM(CASE WHEN d.day >= ? THEN d.qty ELSE 0 END) AS d${n}`).join(', ')}
     FROM stock_drops d
-    ${hasMaster ? 'JOIN country_master_skus m ON m.country = d.country AND m.sku = d.code' : ''}
-    WHERE d.country = ? AND d.day >= ?
+    ${src.scopeJoin(country)}
+    WHERE d.source = ? AND d.country = ? AND d.day >= ?
     GROUP BY d.code
-  `).all(...cuts, country, cuts[cuts.length - 1]);
-  bestCache.set(country, { key, rows });
+  `).all(...cuts, source, country, cuts[cuts.length - 1]);
+  bestCache.set(`${source}|${country}`, { key, rows });
   return rows;
 }
 
 router.get('/bestsellers', (req, res) => {
+  const source = BEST_SOURCES[req.query.source] ? req.query.source : 'droplj';
+  const src = BEST_SOURCES[source];
   const country = resolveCountry(req.query.country);
-  if (!country) return res.status(400).json({ error: '请选择国家' });
+  if (!country || !src.countries.includes(country)) return res.status(400).json({ error: '请选择国家' });
   const days = BEST_WINDOWS.includes(Number(req.query.days)) ? Number(req.query.days) : 7;
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const hasMaster = !!Q_HAS_MASTER.get(country);
   const col = `d${days}`;
-  const ranked = dropRanking(country, hasMaster)
+  const ranked = dropRanking(source, country)
     .filter(r => r[col] > 0)
     .sort((a, b) => b[col] - a[col] || b.d15 - a.d15 || a.code.localeCompare(b.code));
   const page = ranked.slice(offset, offset + limit);
 
-  const info = new Map();
-  if (page.length) {
-    db.prepare(`
-      SELECT p.code, p.stock, p.b2b_price,
-             ${hasMaster ? 'COALESCE(m.title, p.name)' : 'p.name'} AS name,
-             ${hasMaster ? 'COALESCE(m.image_url, p.image_url)' : 'p.image_url'} AS image_url
-      FROM dropxl_products p
-      ${hasMaster ? 'LEFT JOIN country_master_skus m ON m.country = p.country AND m.sku = p.code' : ''}
-      WHERE p.country = ? AND p.code IN (${page.map(() => '?').join(',')})
-    `).all(country, ...page.map(r => r.code)).forEach(r => info.set(r.code, r));
-  }
+  const info = new Map(page.length ? src.info(country, page.map(r => r.code)).map(r => [r.code, r]) : []);
   const factor = priceFactor(country, req.user.id);
   res.json({
+    source,
     country,
     days,
     total: ranked.length,
-    tracked_since: Q_DROPS_SINCE.get(country).day,
-    last_sync: Q_LAST_SYNC.get(country).at,
+    tracked_since: Q_DROPS_SINCE.get(source, country).day,
+    last_sync: src.lastChange(country),
     rows: page.map((r, i) => {
       const p = info.get(r.code) || {};
       return {
         rank: offset + i + 1,
         code: r.code,
-        name: brandText(p.name),
+        name: p.name || null,
         image_url: p.image_url || null,
         stock: p.stock ?? null,
         price: p.b2b_price != null ? toPrice(p.b2b_price, factor) : null,

@@ -55,7 +55,7 @@ router.get('/products', authRequired, (req, res) => {
 // 产品详情：图片、价格（算好的最终价）、库存、描述、参数（尺寸 / 包装 / 重量 / 组装 / 配送 / 材质 / 颜色）
 router.get('/products/:country/:sku', authRequired, (req, res) => {
   const country = resolveCountry(req.params.country);
-  if (!COUNTRIES.includes(country)) return res.status(404).json({ error: '没有这个国家的高端实木家具' });
+  if (!COUNTRIES.includes(country)) return res.status(404).json({ error: '没有这个国家的 DropHW 产品' });
   const sku = String(req.params.sku || '').trim().toUpperCase();
   const r = db.prepare(`SELECT p.sku, p.title, p.stock, p.price, p.description, p.specs, p.updated_at, i.files
     FROM solidwood_products p LEFT JOIN solidwood_images i ON i.sku = p.sku WHERE p.country = ? AND p.sku = ?`).get(country, sku);
@@ -96,9 +96,18 @@ router.post('/admin/products/:country', authRequired, adminRequired, withUpload(
   const now = new Date().toISOString();
   const ins = db.prepare(`INSERT INTO solidwood_products (country, sku, title, stock, description, price, specs, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  // 爆款分析：和上一份表比，库存少了的记下减少量（新产品、补货、不再供货的都不记）
+  const addDrop = db.prepare(`INSERT INTO stock_drops (source, country, code, day, qty) VALUES ('drophw', ?, ?, ?, ?)
+    ON CONFLICT(source, country, code, day) DO UPDATE SET qty = stock_drops.qty + excluded.qty`);
   db.transaction(() => {
+    const oldStock = new Map(db.prepare('SELECT sku, stock FROM solidwood_products WHERE country = ?').all(country).map(r => [r.sku, r.stock]));
     db.prepare('DELETE FROM solidwood_products WHERE country = ?').run(country);
-    for (const r of parsed.rows) ins.run(country, r.sku, r.title, r.stock, r.description, r.price, r.specs, now);
+    for (const r of parsed.rows) {
+      ins.run(country, r.sku, r.title, r.stock, r.description, r.price, r.specs, now);
+      const old = oldStock.get(r.sku);
+      if (old > r.stock) addDrop.run(country, r.sku, now.slice(0, 10), old - r.stock);
+    }
+    db.prepare("DELETE FROM stock_drops WHERE source = 'drophw' AND country = ? AND day < date('now', '-30 day')").run(country);
   })();
   saveSourceCsv(CODE[country], req.file.buffer);
   const withImg = db.prepare(`SELECT COUNT(*) AS n FROM solidwood_products p JOIN solidwood_images i ON i.sku = p.sku

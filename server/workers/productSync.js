@@ -45,8 +45,8 @@ const upsert = db.prepare(`
 // 爆款分析：库存比上次同步少了就按天累计减少量（新商品、补货、库存不变都不记）
 const qOldStock = db.prepare('SELECT stock FROM dropxl_products WHERE country = ? AND code = ?');
 const addDrop = db.prepare(`
-  INSERT INTO stock_drops (country, code, day, qty) VALUES (?, ?, ?, ?)
-  ON CONFLICT(country, code, day) DO UPDATE SET qty = stock_drops.qty + excluded.qty
+  INSERT INTO stock_drops (source, country, code, day, qty) VALUES ('droplj', ?, ?, ?, ?)
+  ON CONFLICT(source, country, code, day) DO UPDATE SET qty = stock_drops.qty + excluded.qty
 `);
 const DROP_KEEP_DAYS = 30;
 
@@ -145,7 +145,7 @@ async function run(msg) {
       VALUES (?, NULL, NULL, ?, ?, ?, ?, 'api')
     `).run(country, totalCount, inStock, startedBy, now);
     refreshCategoryStats(db, country);
-    db.prepare("DELETE FROM stock_drops WHERE country = ? AND day < date('now', ?)").run(country, `-${DROP_KEEP_DAYS} day`);
+    db.prepare("DELETE FROM stock_drops WHERE source = 'droplj' AND country = ? AND day < date('now', ?)").run(country, `-${DROP_KEEP_DAYS} day`);
     send({ type: 'done', in_stock: inStock, total: totalCount, fetched, upserted, zeroed });
     process.exit(0);
   } catch (e) {

@@ -448,16 +448,35 @@ db.exec(`CREATE TABLE IF NOT EXISTS master_recycle (
 db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle ON master_recycle(country, deleted_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle_batch ON master_recycle(batch_id, sku)');
 
-// 爆款分析：每次 API 同步库存时，记下每个 SKU 比上次同步少了多少（按 UTC 日期累计，只记减少）。
+// 爆款分析：每次更新库存时，记下每个 SKU 比上次少了多少（按 UTC 日期累计，只记减少）。
+// source = 供货来源（droplj = DropXL 的 API 同步，drophw = 实木家具 CSV 导入）；
 // 供应商下架被清 0 的不记；只保留最近 30 天。
-db.exec(`CREATE TABLE IF NOT EXISTS stock_drops (
-  country TEXT NOT NULL,
-  code TEXT NOT NULL,
-  day TEXT NOT NULL,
-  qty INTEGER NOT NULL,
-  PRIMARY KEY (country, code, day)
-)`);
-db.exec('CREATE INDEX IF NOT EXISTS idx_stock_drops_day ON stock_drops(country, day)');
+(function ensureStockDrops() {
+  const cols = db.prepare('PRAGMA table_info(stock_drops)').all();
+  if (cols.length && !cols.some(c => c.name === 'source')) {
+    // 早期版本没有 source 列（只有 DropXL 的数据）：换成带 source 的主键，旧数据记为 droplj
+    db.transaction(() => {
+      db.exec('ALTER TABLE stock_drops RENAME TO stock_drops_v1');
+      db.exec('DROP INDEX IF EXISTS idx_stock_drops_day');
+      createStockDrops();
+      db.exec("INSERT INTO stock_drops (source, country, code, day, qty) SELECT 'droplj', country, code, day, qty FROM stock_drops_v1");
+      db.exec('DROP TABLE stock_drops_v1');
+    })();
+  } else {
+    createStockDrops();
+  }
+  function createStockDrops() {
+    db.exec(`CREATE TABLE IF NOT EXISTS stock_drops (
+      source TEXT NOT NULL,
+      country TEXT NOT NULL,
+      code TEXT NOT NULL,
+      day TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      PRIMARY KEY (source, country, code, day)
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_stock_drops_day ON stock_drops(source, country, day)');
+  }
+})();
 
 // 首次启动：把 .env 的 DROPXL_API_EMAIL / DROPXL_API_TOKEN 作为美国账户种子数据
 // （DropXL 每个国家独立账户独立 token，初版只配置了美国）

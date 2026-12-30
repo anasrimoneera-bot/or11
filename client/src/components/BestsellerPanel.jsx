@@ -1,29 +1,39 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../api';
-import { currencySymbol } from './Catalog.jsx';
 
 // 爆款分析：按最近 N 天供应商库存减少量排名（库存减少 ≈ 卖出），没有库存减少的商品不参与。
-const countries = [
-  { name: '美国', code: 'US' }, { name: '英国', code: 'GB' }, { name: '德国', code: 'DE' }, { name: '法国', code: 'FR' },
-  { name: '意大利', code: 'IT' }, { name: '荷兰', code: 'NL' }, { name: '西班牙', code: 'ES' }, { name: '波兰', code: 'PL' },
-];
+// 嵌在各供货来源的产品页里（网址带 view=best）；国家沿用产品页的 country 参数，页码用 bpage 不和列表的 page 冲突。
 const WINDOWS = [3, 7, 10, 15];
 const PAGE_SIZE = 50;
 
-export default function Bestsellers() {
+// 产品页标题旁的「产品列表 / 爆款分析」切换
+export function ViewTabs({ best, onChange }) {
+  return (
+    <div className="flex gap-1 bg-gray-100 rounded-lg p-1" role="group" aria-label="切换视图">
+      {[[false, '产品列表'], [true, '🔥 爆款分析']].map(([v, label]) => (
+        <button key={label} type="button" onClick={() => onChange(v)} aria-pressed={best === v}
+          className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${best === v ? 'bg-white text-brand shadow-secondary' : 'text-gray-600 hover:text-gray-900'}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// source：droplj / drophw / drophr；countries：[{ name, code }]；currency：国家 → 币种符号；detailHref(sku, 国家码) → 详情页地址
+export default function BestsellerPanel({ source, countries, currency, detailHref }) {
   const [sp, setSp] = useSearchParams();
-  const country = sp.get('country') || '美国';
+  const country = countries.some(c => c.name === sp.get('country')) ? sp.get('country') : countries[0].name;
   const days = WINDOWS.includes(Number(sp.get('days'))) ? Number(sp.get('days')) : 7;
-  const page = Number(sp.get('page')) || 0;
+  const page = Number(sp.get('bpage')) || 0;
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) { if (v === null || v === 0) next.delete(k); else next.set(k, String(v)); }
     setSp(next, { replace: true });
   };
-  const base = useLocation().pathname.startsWith('/admin') ? '/admin/catalog' : '/catalog';
   const code = countries.find(c => c.name === country)?.code;
-  const sym = currencySymbol[country] || '$';
+  const sym = currency[country] || '$';
 
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -31,29 +41,26 @@ export default function Bestsellers() {
   useEffect(() => {
     setLoading(true);
     setError('');
-    api.get('/catalog/bestsellers', { params: { country, days, limit: PAGE_SIZE, offset: page * PAGE_SIZE } })
+    api.get('/catalog/bestsellers', { params: { source, country, days, limit: PAGE_SIZE, offset: page * PAGE_SIZE } })
       .then(r => setData(r.data))
       .catch(e => { setData(null); setError(e.response?.data?.error || '加载失败，请稍后重试'); })
       .finally(() => setLoading(false));
-  }, [country, days, page]);
+  }, [source, country, days, page]);
 
   const pages = Math.max(1, Math.ceil((data?.total || 0) / PAGE_SIZE));
   const rows = data?.rows || [];
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold">🔥 爆款分析</h1>
-        <p className="text-sm text-gray-500 mt-1">按供应商库存减少量排名：库存减少越多，说明卖得越快。期间库存没有减少的商品不参与排名。</p>
-      </div>
+      <p className="text-sm text-gray-500">按供应商库存减少量排名：库存减少越多，说明卖得越快。期间库存没有减少的商品不参与排名。</p>
 
       <div className="bg-white rounded-xl shadow p-3 flex flex-col sm:flex-row sm:items-center gap-3">
-        <select className="field sm:w-40" value={country} onChange={e => update({ country: e.target.value, page: 0 })} aria-label="国家">
+        <select className="field sm:w-40" value={country} onChange={e => update({ country: e.target.value, bpage: 0 })} aria-label="国家">
           {countries.map(c => <option key={c.code} value={c.name}>{c.code} {c.name}</option>)}
         </select>
         <div className="flex gap-1 bg-gray-100 rounded-lg p-1" role="group" aria-label="统计天数">
           {WINDOWS.map(n => (
-            <button key={n} type="button" onClick={() => update({ days: n === 7 ? null : n, page: 0 })} aria-pressed={days === n}
+            <button key={n} type="button" onClick={() => update({ days: n === 7 ? null : n, bpage: 0 })} aria-pressed={days === n}
               className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${days === n ? 'bg-white text-brand shadow-secondary' : 'text-gray-600 hover:text-gray-900'}`}>
               近 {n} 天
             </button>
@@ -61,7 +68,7 @@ export default function Bestsellers() {
         </div>
         <div className="text-xs text-gray-500 sm:ml-auto">
           {data?.tracked_since ? `库存变化从 ${data.tracked_since} 开始记录` : ''}
-          {data?.last_sync ? ` · 最近同步 ${new Date(data.last_sync).toLocaleString()}` : ''}
+          {data?.last_sync ? ` · 库存最近更新 ${new Date(data.last_sync).toLocaleString()}` : ''}
         </div>
       </div>
 
@@ -71,17 +78,17 @@ export default function Bestsellers() {
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
           {data.tracked_since
             ? `近 ${days} 天 ${country} 没有库存减少的商品`
-            : '还没有库存变化记录：系统每次自动同步供应商库存时记录减少量，下次同步后开始有数据，满 15 天后各时间段排名才完整'}
+            : '还没有库存变化记录：每次更新供应商库存时记录减少量，下次更新后开始有数据，满 15 天后各时间段排名才完整'}
         </div>
       )}
 
-      {rows.length > 0 && <RankTable rows={rows} days={days} sym={sym} detailBase={`${base}/${code}`} />}
+      {rows.length > 0 && <RankTable rows={rows} days={days} sym={sym} link={(r) => detailHref(r.code, code)} />}
 
       {pages > 1 && (
         <div className="flex items-center justify-center gap-2 text-sm">
-          <button className="btn btn-ghost py-1" disabled={page === 0} onClick={() => update({ page: page - 1 })}>上一页</button>
+          <button className="btn btn-ghost py-1" disabled={page === 0} onClick={() => update({ bpage: page - 1 })}>上一页</button>
           <span>{page + 1} / {pages}</span>
-          <button className="btn btn-ghost py-1" disabled={page + 1 >= pages} onClick={() => update({ page: page + 1 })}>下一页</button>
+          <button className="btn btn-ghost py-1" disabled={page + 1 >= pages} onClick={() => update({ bpage: page + 1 })}>下一页</button>
         </div>
       )}
     </div>
@@ -98,8 +105,7 @@ function Thumb({ url }) {
 
 const fmtDrop = (v) => (v > 0 ? `−${v}` : <span className="text-gray-300">0</span>);
 
-function RankTable({ rows, days, sym, detailBase }) {
-  const link = (r) => `${detailBase}/${encodeURIComponent(r.code)}`;
+function RankTable({ rows, days, sym, link }) {
   return (
     <>
       {/* 手机端：卡片 */}
