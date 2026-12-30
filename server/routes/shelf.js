@@ -97,10 +97,16 @@ router.post('/selections', authRequired, (req, res) => {
     // random = 从这个范围里随机抽 N 个（每次生成选品码重新抽）；否则整个范围。LIMIT 防止整国几十万行一次读进来
     const random = Math.floor(Number(f.random) || 0);
     if (random < 0 || random > MAX_SKUS) return res.status(400).json({ error: `随机数量要在 1 ~ ${MAX_SKUS} 之间` });
-    const sql = random
-      ? `SELECT ${sc.key} AS code ${sc.from} ORDER BY RANDOM() LIMIT ?`
-      : `SELECT ${sc.key} AS code ${sc.from} LIMIT ?`;
-    for (const r of db.prepare(sql).all(...sc.fromArgs, random || MAX_SKUS + 1)) {
+    // by_family（产品展示按父子合并时）：随机抽 N 个产品，同一 F-SKU 的子体算一个，抽中的带上它在范围内的全部子体
+    const byFamily = random > 0 && !!f.by_family && !!sc.family;
+    const sql = byFamily
+      ? `SELECT ${sc.key} AS code ${sc.from} AND ${sc.family.key} IN (
+           SELECT k FROM (SELECT DISTINCT ${sc.family.key} AS k ${sc.from}) ORDER BY RANDOM() LIMIT ?) LIMIT ?`
+      : random
+        ? `SELECT ${sc.key} AS code ${sc.from} ORDER BY RANDOM() LIMIT ?`
+        : `SELECT ${sc.key} AS code ${sc.from} LIMIT ?`;
+    const params = byFamily ? [...sc.fromArgs, ...sc.fromArgs, random, MAX_SKUS + 1] : [...sc.fromArgs, random || MAX_SKUS + 1];
+    for (const r of db.prepare(sql).all(...params)) {
       set.add(String(r.code));
       if (set.size > MAX_SKUS) return res.status(400).json({ error: `选中的 SKU 超过 ${MAX_SKUS} 个，请分几次生成选品码` });
     }

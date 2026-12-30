@@ -10,6 +10,7 @@ const Database = require('better-sqlite3');
 const ExcelJS = require('exceljs');
 const { refreshCategoryStats } = require('../categoryStats');
 const { brandText } = require('../brand');
+const { MASTER_FORMAT } = require('../masterFormat');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'erp.db');
 
@@ -51,8 +52,9 @@ function htmlToText(s) {
   return t || null;
 }
 
-// 详情列（表头名不区分大小写）：Title / Properties / Description / Category / Image 1 ~ Image 9
-const DETAIL_COLS = ['title', 'properties', 'description', 'category'];
+// 详情列（表头名不区分大小写）：Title / Properties / Description / Category / Image 1 ~ Image 9，
+// 以及父子变体：F-SKU（同一个值 = 同一组）/ Color / Size
+const DETAIL_COLS = ['title', 'properties', 'description', 'category', 'f-sku', 'color', 'size'];
 
 async function* iterMasterRows(filePath) {
   const wb = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
@@ -108,6 +110,9 @@ async function* iterMasterRows(filePath) {
         category_path: catParts.length ? catParts.join(' > ') : null,
         category: catParts[0] || null,
         images: images.length ? JSON.stringify(images) : null,
+        family: text('f-sku'),
+        color: text('color'),
+        size: text('size'),
       };
     }
     if (!headerFound) {
@@ -130,11 +135,14 @@ async function run(msg) {
     // 不先清空：逐批覆盖写入，导入期间产品展示 / 白名单保持完整；写完后再删掉新总表里没有的 SKU
     const ins = db.prepare(`
       INSERT OR REPLACE INTO country_master_skus
-        (country, sku, image_url, title, properties, description, category_path, category, images, uploaded_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (country, sku, image_url, title, properties, description, category_path, category, images, family, color, size, uploaded_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const flush = db.transaction((arr) => {
-      for (const r of arr) ins.run(country, r.sku, r.image_url, r.title, r.properties, r.description, r.category_path, r.category, r.images, now);
+      for (const r of arr) {
+        ins.run(country, r.sku, r.image_url, r.title, r.properties, r.description, r.category_path, r.category, r.images,
+          r.family, r.color, r.size, now);
+      }
     });
 
     const BATCH = 5000;
@@ -157,8 +165,8 @@ async function run(msg) {
     db.prepare(`
       INSERT OR REPLACE INTO country_master_uploads
         (country, original_filename, stored_filename, rows_count, uploaded_by, uploaded_at, detail_imported)
-      VALUES (?, ?, ?, ?, ?, ?, 1)
-    `).run(country, originalFilename, storedFilename, total, username, uploadedAt || now);
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(country, originalFilename, storedFilename, total, username, uploadedAt || now, MASTER_FORMAT);
     // 总表白名单变了，分类计数随之刷新
     refreshCategoryStats(db, country);
 

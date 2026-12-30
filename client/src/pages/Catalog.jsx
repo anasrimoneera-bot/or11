@@ -22,6 +22,7 @@ export default function Catalog() {
   const page = Number(sp.get('page')) || 0;
   const store = sp.get('store') || ''; // 店铺上架状态：AI 工具回传的店铺名
   const unlisted = !!store && sp.get('unl') === '1'; // 只看该店铺未上架
+  const wantGroup = sp.get('flat') !== '1'; // 默认按父子关系合并（同一 F-SKU 的子体一张卡片）；flat=1 一个 SKU 一张
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) {
@@ -68,18 +69,28 @@ export default function Catalog() {
     if (inStock) params.in_stock = '1';
     if (store) params.store = store;
     if (unlisted) params.unlisted = '1';
+    if (wantGroup) params.group = '1';
+    // 条件改得快时（如来回切「按父子关系合并」）只认最后一次请求的结果
+    let stale = false;
     api.get('/catalog', { params })
-      .then(r => setData(r.data))
-      .catch(() => setData({ rows: [], total: 0 }))
-      .finally(() => setLoading(false));
-  }, [country, query, category, inStock, store, unlisted, page, reload]);
+      .then(r => { if (!stale) setData(r.data); })
+      .catch(() => { if (!stale) setData({ rows: [], total: 0 }); })
+      .finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
+  }, [country, query, category, inStock, store, unlisted, wantGroup, page, reload]);
 
-  const toggleSel = (code) => setSelected(prev => {
+  // 实际是否按父子合并（没上传总表的国家、或产品数还没算好时服务端按 SKU 返回）
+  const grouped = !!data.grouped;
+  // 一张卡片对应的 SKU：按父子合并时是这组的全部子体
+  const codesOf = (p) => (grouped && p.codes ? p.codes : [p.code]);
+  const toggleSel = (p) => setSelected(prev => {
     const next = new Set(prev);
-    next.has(code) ? next.delete(code) : next.add(code);
+    const codes = codesOf(p);
+    const on = codes.every(c => next.has(c));
+    codes.forEach(c => (on ? next.delete(c) : next.add(c)));
     return next;
   });
-  const allOnPage = data.rows.length > 0 && data.rows.every(r => selected.has(r.code));
+  const allOnPage = data.rows.length > 0 && data.rows.every(r => codesOf(r).every(c => selected.has(c)));
   const deleteSelected = async () => {
     const skus = [...selected];
     if (!skus.length) return;
@@ -98,23 +109,24 @@ export default function Catalog() {
     }
   };
 
-  // 当前筛选（分类 / 有库存 / 关键词 / 店铺未上架）下的全部商品
-  const curFilter = { category, in_stock: inStock, q: query, store, unlisted, total: data.total };
-  const bulkLabel = (f) => [f.category === null ? '全部产品' : (f.category || '其他'), f.q && `搜索「${f.q}」`, f.in_stock && '有库存', f.unlisted && `${f.store}未上架`, f.random && `随机 ${f.random} 个`].filter(Boolean).join(' · ');
-  const sameFilter = (a, b) => a.category === b.category && a.in_stock === b.in_stock && a.q === b.q && a.store === b.store && a.unlisted === b.unlisted && (a.random || 0) === (b.random || 0);
+  // 当前筛选（分类 / 有库存 / 关键词 / 店铺未上架）下的全部商品；按父子合并时 total 是产品数
+  const curFilter = { category, in_stock: inStock, q: query, store, unlisted, total: data.total, unit: grouped ? '个产品' : '' };
+  const bulkLabel = (f) => [f.category === null ? '全部产品' : (f.category || '其他'), f.q && `搜索「${f.q}」`, f.in_stock && '有库存', f.unlisted && `${f.store}未上架`, f.random && `随机 ${f.random} 个${f.by_family ? '产品' : ''}`].filter(Boolean).join(' · ');
+  const sameFilter = (a, b) => a.category === b.category && a.in_stock === b.in_stock && a.q === b.q && a.store === b.store && a.unlisted === b.unlisted && (a.random || 0) === (b.random || 0) && !!a.by_family === !!b.by_family;
   const addBulk = () => {
     if (bulk.some(f => sameFilter(f, curFilter))) return;
-    if (data.total > 50000) return alert('当前范围超过 50000 个商品，请先选更细的分类');
+    if ((data.sku_total ?? data.total) > 50000) return alert('当前范围超过 50000 个 SKU，请先选更细的分类');
     setBulk(b => [...b, curFilter]);
   };
-  // 从当前范围随机抽 N 个（生成选品码时由服务端抽）
+  // 从当前范围随机抽 N 个（生成选品码时由服务端抽）。按父子合并时抽 N 个产品，每个带上它的全部子体
   const addRandom = () => {
-    const v = prompt(`从当前范围（${bulkLabel(curFilter)}，共 ${data.total} 个）随机选几个？`, String(Math.min(100, data.total)));
+    const unit = grouped ? '个产品' : '个';
+    const v = prompt(`从当前范围（${bulkLabel(curFilter)}，共 ${data.total} ${unit}）随机选几${unit}？`, String(Math.min(100, data.total)));
     if (v === null) return;
     const n = Math.floor(Number(v));
     if (!(n > 0)) return alert('请输入大于 0 的整数');
-    if (n > 50000) return alert('一次最多随机选 50000 个');
-    const f = { ...curFilter, random: Math.min(n, data.total), total: Math.min(n, data.total) };
+    if (n > 50000) return alert(`一次最多随机选 50000 ${unit}`);
+    const f = { ...curFilter, random: Math.min(n, data.total), total: Math.min(n, data.total), ...(grouped ? { by_family: true } : {}) };
     setBulk(b => [...b.filter(x => !sameFilter(x, f)), f]);
   };
   const selCount = selected.size + bulk.length;
@@ -125,7 +137,7 @@ export default function Catalog() {
     try {
       const { data: r } = await api.post('/shelf/selections', {
         country, name, skus: [...selected],
-        filters: bulk.map(({ total, ...f }) => f),
+        filters: bulk.map(({ total, unit, ...f }) => f),
       });
       setPickResult(r);
       clearSel();
@@ -223,7 +235,7 @@ export default function Catalog() {
 
         <div className="flex-1 min-w-0 space-y-3 w-full">
           <div className="flex items-center justify-between text-sm text-gray-600">
-            <span>共 <b>{data.total}</b> 个产品</span>
+            <span>共 <b>{data.total}</b> 个产品{grouped && data.sku_total !== data.total && <span className="text-gray-400">（{data.sku_total} 个 SKU）</span>}</span>
             <div className="flex items-center gap-3 flex-wrap justify-end">
               <select className="field py-1 text-xs w-auto" value={store} title="显示该店铺哪些 SKU 已上架（AI 工具下载商品报告后自动更新）"
                 onChange={e => update({ store: e.target.value || null, unl: e.target.value ? unlisted : false, page: 0 })}>
@@ -240,6 +252,10 @@ export default function Catalog() {
                   <input type="checkbox" checked={unlisted} onChange={e => update({ unl: e.target.checked, page: 0 })} /> 只看未上架
                 </label>
               )}
+              <label className="inline-flex items-center gap-1 cursor-pointer" title="同一组变体（颜色 / 尺寸不同）合成一张卡片，点进去选子体">
+                <input type="checkbox" checked={wantGroup} onChange={e => update({ flat: !e.target.checked, page: 0 })} /> 按父子关系合并
+                {wantGroup && !loading && data.grouped === false && <span className="text-xs text-gray-400">（本国家暂无父子数据）</span>}
+              </label>
               <label className="inline-flex items-center gap-1 cursor-pointer">
                 <input type="checkbox" checked={inStock} onChange={e => update({ stock: e.target.checked, page: 0 })} /> 只看有库存
               </label>
@@ -252,7 +268,7 @@ export default function Catalog() {
               <input type="checkbox" checked={allOnPage} disabled={!data.rows.length}
                 onChange={e => setSelected(prev => {
                   const next = new Set(prev);
-                  data.rows.forEach(r => (e.target.checked ? next.add(r.code) : next.delete(r.code)));
+                  data.rows.forEach(r => codesOf(r).forEach(c => (e.target.checked ? next.add(c) : next.delete(c))));
                   return next;
                 })} /> 全选本页
             </label>
@@ -261,8 +277,8 @@ export default function Catalog() {
               ☑️ 选中当前范围全部（{data.total}）
             </button>
             <button onClick={addRandom} disabled={!data.total} className="btn btn-ghost border text-xs py-1 px-2 disabled:opacity-50"
-              title="从当前分类 / 筛选下随机选指定数量的商品（生成选品码时抽取）">
-              🎲 随机选 N 个
+              title={grouped ? '从当前分类 / 筛选下随机选指定数量的产品，每个产品带上它的全部子体（生成选品码时抽取）' : '从当前分类 / 筛选下随机选指定数量的商品（生成选品码时抽取）'}>
+              🎲 随机选 N 个{grouped ? '产品' : ''}
             </button>
             {isOwner && (
               <button onClick={() => setRecycleOpen(true)} className="btn btn-ghost border text-xs py-1 px-2 ml-auto"
@@ -276,7 +292,7 @@ export default function Catalog() {
             {(selCount > 0) && (
               <>
                 <span className="text-gray-600" title="生成选品码时自动去重">
-                  已选{selected.size > 0 && <> <b>{selected.size}</b> 个</>}{selected.size > 0 && bulk.length > 0 && ' +'}{bulk.length > 0 && <> <b>{bulk.length}</b> 个范围</>}
+                  已选{selected.size > 0 && <> <b>{selected.size}</b> 个 SKU</>}{selected.size > 0 && bulk.length > 0 && ' +'}{bulk.length > 0 && <> <b>{bulk.length}</b> 个范围</>}
                 </span>
                 {PICK_COUNTRIES.includes(country) && (
                 <button onClick={makePick} disabled={picking} className="btn btn-primary text-xs py-1 px-2 disabled:opacity-50">
@@ -295,7 +311,7 @@ export default function Catalog() {
               <div className="w-full flex flex-wrap gap-1">
                 {bulk.map((f, i) => (
                   <span key={i} className="text-xs bg-blue-50 text-blue-700 rounded px-2 py-0.5">
-                    {bulkLabel(f)}（{f.total}）
+                    {bulkLabel(f)}（{f.total}{f.unit && !f.random ? ` ${f.unit}` : ''}）
                     <button className="ml-1 text-gray-400 hover:text-red-600" onClick={() => setBulk(b => b.filter((_, j) => j !== i))}>×</button>
                   </span>
                 ))}
@@ -307,32 +323,52 @@ export default function Catalog() {
           {!loading && data.rows.length === 0 && <div className="p-6 text-center text-gray-400 bg-white rounded-xl border">暂无匹配产品</div>}
           {!loading && data.rows.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-              {data.rows.map(p => (
-                <div key={p.code} className={`card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col ${selected.has(p.code) ? 'ring-2 ring-brand' : ''}`}>
-                  <Link to={`${base}/${code}/${encodeURIComponent(p.code)}`} className="relative aspect-square bg-gray-50 block" title="查看商品详情">
+              {data.rows.map(p => {
+                const codes = codesOf(p);
+                const n = codes.filter(c => selected.has(c)).length;
+                const multi = grouped && p.variants > 1;
+                return (
+                <div key={p.code} className={`card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col ${n ? 'ring-2 ring-brand' : ''}`}>
+                  <Link to={`${base}/${code}/${encodeURIComponent(p.code)}`} className="relative aspect-square bg-gray-50 block" title={multi ? `查看 ${p.variants} 款子体` : '查看商品详情'}>
                     {p.image_url
                       ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />
                       : <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">📦</div>}
-                    <span className="absolute top-2 left-2 text-xs font-medium bg-white/90 rounded px-1.5">{code}</span>
+                    <span className="absolute top-2 left-2 flex gap-1">
+                      <span className="text-xs font-medium bg-white/90 rounded px-1.5">{code}</span>
+                      {multi && <span className="text-xs font-medium bg-blue-600 text-white rounded px-1.5">{p.variants} 款</span>}
+                    </span>
                     <span className={`absolute top-2 right-2 text-xs rounded px-1.5 text-white ${p.stock > 0 ? 'bg-red-500' : 'bg-gray-400'}`}>
                       {p.stock > 0 ? `库存 ${p.stock}` : '缺货'}
                     </span>
                     {p.listed && <span className="absolute bottom-2 right-2 text-xs rounded px-1.5 bg-green-600 text-white">已上架</span>}
-                    {/* 勾选框放在主图上：点框只勾选，不进详情页 */}
+                    {!p.listed && p.listed_count > 0 && (
+                      <span className="absolute bottom-2 right-2 text-xs rounded px-1.5 bg-green-600/80 text-white">已上架 {p.listed_count}/{p.variants}</span>
+                    )}
+                    {/* 勾选框放在主图上：点框只勾选，不进详情页。按父子合并时勾选整组子体 */}
                     <span className="absolute bottom-2 left-2 bg-white/90 rounded p-1 leading-none"
-                      onClick={e => { e.preventDefault(); e.stopPropagation(); toggleSel(p.code); }}>
-                      <input type="checkbox" readOnly checked={selected.has(p.code)} className="w-4 h-4 cursor-pointer align-middle" title="勾选" />
+                      onClick={e => { e.preventDefault(); e.stopPropagation(); toggleSel(p); }}>
+                      <input type="checkbox" readOnly checked={n === codes.length} ref={el => { if (el) el.indeterminate = n > 0 && n < codes.length; }}
+                        className="w-4 h-4 cursor-pointer align-middle" title={multi ? `勾选这组 ${p.variants} 款` : '勾选'} />
                     </span>
                   </Link>
                   <div className="p-3 flex flex-col gap-1 flex-1">
                     <div className="text-xs text-blue-600 font-mono flex items-center gap-1">
-                      SKU: {p.code}
+                      SKU: {p.code}{multi && <span className="text-gray-500 font-sans">等 {p.variants} 款</span>}
                     </div>
                     <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.name || ''}>{p.name || '—'}</div>
-                    <div className="mt-auto text-lg font-semibold text-gray-900">{sym}{p.price.toFixed(2)}</div>
+                    {multi && p.labels?.length > 0 && (
+                      <div className="text-xs text-gray-500 truncate" title={p.labels.join(' · ')}>{p.labels.join(' · ')}</div>
+                    )}
+                    {multi && p.stock > 0 && p.in_stock_variants < p.variants && (
+                      <div className="text-xs text-gray-400">{p.in_stock_variants}/{p.variants} 款有货</div>
+                    )}
+                    <div className="mt-auto text-lg font-semibold text-gray-900">
+                      {sym}{p.price.toFixed(2)}{multi && p.price_max > p.price && <> – {sym}{p.price_max.toFixed(2)}</>}
+                    </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

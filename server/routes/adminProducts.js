@@ -11,6 +11,7 @@ const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
 const { setAudit } = require('../middleware/audit');
 const { displayPath } = require('../categoryI18n');
+const { MASTER_FORMAT } = require('../masterFormat');
 
 const router = express.Router();
 // 商品库存价格管理：店主 + 管理员可访问（分销商无 admin 权限，进不来）
@@ -753,10 +754,10 @@ router.post('/master-recycle/:country/restore', ownerRequired, (req, res) => {
   res.json({ ok: true, restored, skipped });
 });
 
-// 启动时自动补导：已上传但还没按新格式（标题/属性/描述/分类/图片1-9）导入过的总表，
+// 启动时自动补导：已上传但还没按当前格式（商品资料 + 父子变体，见 masterFormat.js）导入过的总表，
 // 直接用服务器上已保存的总表文件重新导入，无需重新上传。逐个国家串行，跑在子进程里不阻塞主进程。
 async function reimportStoredMasters() {
-  const rows = db.prepare('SELECT * FROM country_master_uploads WHERE COALESCE(detail_imported, 0) = 0').all();
+  const rows = db.prepare('SELECT * FROM country_master_uploads WHERE COALESCE(detail_imported, 0) < ?').all(MASTER_FORMAT);
   for (const m of rows) {
     const filePath = m.stored_filename ? path.join(MASTER_DIR, m.stored_filename) : null;
     if (!filePath || !fs.existsSync(filePath)) continue;

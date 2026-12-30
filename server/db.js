@@ -388,8 +388,15 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
 // 销售总表的商品资料（标题 / 属性 / 描述 / 分类 / 图片1-9），产品展示优先用总表数据
 (function ensureMasterDetailColumns() {
   const cols = new Set(db.prepare("PRAGMA table_info(country_master_skus)").all().map(c => c.name));
-  for (const c of ['title', 'category_path', 'category', 'properties', 'description', 'images']) {
+  // family = 总表 F-SKU（同一个值 = 同一组父子变体），color / size = 子体的颜色、尺寸
+  for (const c of ['title', 'category_path', 'category', 'properties', 'description', 'images', 'family', 'color', 'size']) {
     if (!cols.has(c)) db.exec(`ALTER TABLE country_master_skus ADD COLUMN ${c} TEXT`);
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_master_family ON country_master_skus(country, family)');
+  // 分类计数快照里的「产品数」（同一 F-SKU 算一个，产品展示按父子合并时用）
+  const statCols = new Set(db.prepare("PRAGMA table_info(product_category_stats)").all().map(c => c.name));
+  for (const c of ['families', 'families_in_stock']) {
+    if (!statCols.has(c)) db.exec(`ALTER TABLE product_category_stats ADD COLUMN ${c} INTEGER`);
   }
   // 标记总表是否已按新格式（含商品资料）导入；旧总表启动后由 adminProducts.reimportStoredMasters 自动补导
   const upCols = new Set(db.prepare("PRAGMA table_info(country_master_uploads)").all().map(c => c.name));

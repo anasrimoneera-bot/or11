@@ -112,6 +112,14 @@ better-sqlite3 是同步的，且同一进程还服务前端 + 所有 API，任�
 - 随机选品生成选品码（同亚马逊产品页的「🎲 随机选 N 个 → 🎯 生成选品码」）：`POST /api/shelf/selections` 带 `source: 'solidwood'`，`shelf.js` 用 `solidwoodScope` 代替 `buildScope`，只从**有图片**的产品里抽（没主图上不了架），可带搜索词 / 只看有库存。AI 工具「ERP选品上架」填这个码，从本国家单独的高端实木家具销售总表里取这些 SKU。
 - 导入 CSV 时原样存一份 `data/solidwood/<US|UK>.csv`。AI 工具服务端（`/home/bw_server/app.py`，只读打开 erp.db）：`/api/solidwood_csv` 把它交给 AI 工具生成每个国家单独的高端实木家具销售总表，参与「ERP选品上架」随机选品（只选有图片的）；`/api/inventory_price_xlsx`（库存价格表）同一个加价因子追加高端实木家具的行，一键改价照样改。改 `solidwood_products` 列名 / `data/solidwood` 路径要同步改那边。
 
+### 亚马逊产品按父子关系合并（`catalogScope.js` + `routes/catalog.js` + `pages/Catalog.jsx` / `CatalogDetail.jsx`）
+- 父子关系 = 销售总表的 **F-SKU**（同一个值 = 同一组变体，AI 工具也按它算「一个产品」）。总表导入存进 `country_master_skus.family`，子体的 `Color` / `Size` 存 `color` / `size`。导入格式版本在 `masterFormat.js`（`detail_imported`）：已保存的总表版本低于它时，启动后 `reimportStoredMasters` 用服务器上的总表文件逐国补导（子进程，导入期间该国总表删除 / 恢复 / 上传会提示稍后再试）。没上传总表的国家没有 F-SKU，照旧一个 SKU 一张卡片。
+- 列表 `GET /api/catalog?group=1`（前端默认；页面上「按父子关系合并」取消 = 网址 `flat=1`，一个 SKU 一张，可单独勾选 / 删除子体）：一组只出一张卡片，代表 = 这组在当前筛选范围里 SKU 最小的那个（「只看有库存 / 未上架 / 搜索」都按组里有一个符合就显示）。卡片带 `variants`（几款）、`codes`（全部子体，勾选卡片 = 勾选整组）、价格区间、库存合计、`labels`（颜色或尺寸），选了店铺时 `listed_count`（已上架几款）。`total` = 产品数，`sku_total` = SKU 数。
+- 产品数快照：`product_category_stats.families / families_in_stock`（`categoryStats.js` 在子进程里算，同一 F-SKU 算一个；没有总表的国家为 NULL）。快照还没有产品数时列表先按 SKU 返回（`grouped: false`），不在主进程实时数整国。只看未上架 = 快照产品数 − 子体全都已上架的产品数（从已上架表出发算，1 分钟缓存）。
+- 查询要固定走索引（本库没跑过 ANALYZE，不固定会整国扫描）：代表行判断是 `NOT EXISTS` 查同组排在前面的子体，子查询用 `INDEXED BY idx_master_family` + `CROSS JOIN`；取当前页主表用 `CROSS JOIN` 让排序索引在外层；按 F-SKU 取子体也用 `INDEXED BY idx_master_family`（否则为了 ORDER BY 走排序索引扫整国）。
+- 详情 `GET /api/catalog/item` 多返回 `color` / `size` / `family`（同组全部子体：SKU、颜色、尺寸、主图、库存、算好的价格）。详情页显示颜色（带图）/ 尺寸 / 全部款式，点哪款就换成它的图片、价格、库存、描述（`navigate replace`，「返回上一页」回列表）。颜色、尺寸都一样但标题有别的区别（如 2 区 / 3 区）的子体在「全部款式」里点。
+- 「🎲 随机选 N 个产品」：筛选条件带 `by_family`，`shelf.js` 随机抽 N 个 F-SKU，选品码里带上它们在范围内的全部子体。
+
 ### 用户单独加价（`server/userMarkup.js`）
 - 分销商价格 = 原价 × (1+增值税%) × (1+国家加价%) × (1+用户加价%)。`users.user_markup_pct`（NULL = 没设）只有 BOSS 能设（`PUT /api/admin/users/:id/markup`，ownerRequired）；`users.user_markup_enabled` 管理员可开关（`PUT /api/admin/users/:id/markup-enabled`），没设 % 不能开，清除 % 会顺带关掉。旧的 `users.markup_pct`（DEFAULT 30）从没用过，不要复用。
 - 生效位置：产品展示价格（catalog）、单个下单（orders）、批量导入预览 + 提交（batchOrders）、分销商下载的库存价格表（inventory → 子进程收 `userPct`）。按**当前登录用户**算（代我选品也按看的人自己）。

@@ -4,7 +4,7 @@ const { authRequired } = require('../middleware/auth');
 const { vatFactor } = require('../vat');
 const { brandText } = require('../brand');
 const { displayPath, zhLeaf, zhPath } = require('../categoryI18n');
-const { buildScope, Q_HAS_MASTER } = require('../catalogScope');
+const { buildScope, Q_HAS_MASTER, FAMILY_KEY } = require('../catalogScope');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
@@ -27,13 +27,45 @@ function resolveCountry(input) {
 const Q_MARKUP = db.prepare('SELECT markup_pct FROM country_markup WHERE country = ?');
 const Q_ZH = db.prepare('SELECT category, zh FROM category_zh WHERE country = ?');
 const zhOverrides = (country) => new Map(Q_ZH.all(country).map(r => [r.category, r.zh]));
-const Q_STATS = db.prepare('SELECT category, total, in_stock FROM product_category_stats WHERE country = ? ORDER BY total DESC');
+const Q_STATS = db.prepare('SELECT category, total, in_stock, families, families_in_stock FROM product_category_stats WHERE country = ? ORDER BY total DESC');
 // 再乘当前登录用户自己的加价（BOSS 设、管理员开关；没开 = 1），分销商只看到最终价
 const priceFactor = (country, userId) => vatFactor(country) * (1 + (Number(Q_MARKUP.get(country)?.markup_pct) || 0) / 100) * userMarkupFactor(userId);
 const toPrice = (b2b, factor) => Math.round((Number(b2b) || 0) * factor * 100) / 100;
 
 // 第一级分类（含未分类 ''）的行加起来就是全部商品数；更深层级的行是它们的子集
 const isTopLevel = (path) => !path.includes(' > ');
+
+// 同一组父子变体（同一 F-SKU）的全部子体，按 SKU 排序；只要库存表里有的（与列表一致）。
+// 固定走 F-SKU 索引：不指定的话会为了 ORDER BY 走排序索引把整国扫一遍
+const familyMembers = (country, families) => db.prepare(`
+  SELECT m.family, m.sku AS code, m.color, m.size, COALESCE(m.title, p.name) AS title,
+         COALESCE(m.image_url, p.image_url) AS image_url, p.stock, p.b2b_price
+  FROM country_master_skus m INDEXED BY idx_master_family
+  CROSS JOIN dropxl_products p ON p.country = m.country AND p.code = m.sku
+  WHERE m.country = ? AND m.family IN (${families.map(() => '?').join(',')})
+  ORDER BY CAST(m.sku AS INTEGER), m.sku
+`).all(country, ...families);
+
+// 只看未上架时「子体全都已上架的产品数」：翻页时 1 分钟内同样的条件直接用上次的结果
+const fullyListedCache = new Map();
+function fullyListedFamilies(fam) {
+  const k = fam.fullyListedSql + JSON.stringify(fam.fullyListedArgs);
+  const hit = fullyListedCache.get(k);
+  if (hit && Date.now() - hit.at < 60_000) return hit.c;
+  const c = db.prepare(fam.fullyListedSql).get(...fam.fullyListedArgs).c;
+  if (fullyListedCache.size > 200) fullyListedCache.clear();
+  fullyListedCache.set(k, { c, at: Date.now() });
+  return c;
+}
+
+// 卡片上列出的子体规格：颜色不止一种就列颜色，否则尺寸不止一种就列尺寸
+function variantLabels(vs) {
+  const uniq = (k) => [...new Set(vs.map(v => v[k]).filter(Boolean))];
+  const colors = uniq('color');
+  if (colors.length > 1) return colors;
+  const sizes = uniq('size');
+  return sizes.length > 1 ? sizes : [];
+}
 
 // 分类树（读快照表，不扫商品表）：返回每一级路径前缀及其计数，前端拼成树
 router.get('/categories', (req, res) => {
@@ -61,7 +93,8 @@ router.get('/item', (req, res) => {
   if (!country || !code) return res.status(400).json({ error: '参数错误' });
   const r = db.prepare(`
     SELECT p.code, p.stock, p.b2b_price, p.name, p.category_path AS api_category, p.image_url AS api_image,
-           m.sku AS master_sku, m.title, m.category_path, m.properties, m.description, m.images, m.image_url
+           m.sku AS master_sku, m.title, m.category_path, m.properties, m.description, m.images, m.image_url,
+           m.family, m.color, m.size
     FROM dropxl_products p
     LEFT JOIN country_master_skus m ON m.country = p.country AND m.sku = p.code
     WHERE p.country = ? AND p.code = ?
@@ -72,6 +105,12 @@ router.get('/item', (req, res) => {
   try { images = r.images ? JSON.parse(r.images) : []; } catch { images = []; }
   if (!images.length) images = [r.image_url || r.api_image].filter(Boolean);
   const categoryPath = r.category_path || (r.api_category ? r.api_category.split('/').join(' > ') : null);
+  const factor = priceFactor(country, req.user.id);
+  // 同一组父子变体的全部子体（只有 1 个就是单品，不返回）
+  let family = r.family ? familyMembers(country, [r.family]) : [];
+  family = family.length > 1
+    ? family.map(({ family: _f, b2b_price, ...v }) => ({ ...v, title: brandText(v.title), price: toPrice(b2b_price, factor) }))
+    : [];
   res.json({
     country,
     code: r.code,
@@ -83,7 +122,10 @@ router.get('/item', (req, res) => {
     description: brandText(r.description),
     images,
     stock: r.stock,
-    price: toPrice(r.b2b_price, priceFactor(country, req.user.id)),
+    price: toPrice(r.b2b_price, factor),
+    color: r.color || null,
+    size: r.size || null,
+    family,
   });
 });
 
@@ -101,46 +143,102 @@ router.get('/', (req, res) => {
   const owner = shelfOwner(req.user).id;
   const sc = buildScope(country, { q, category, inStock, userId: owner, store, unlisted });
   const { hasMaster, key } = sc;
+  // group=1：按父子关系合并（同一 F-SKU 的子体一张卡片）。只有上传了总表的国家有 F-SKU
+  let grouped = req.query.group === '1' && !!sc.family;
 
-  const rows = db.prepare(`
-    SELECT ${key} AS code, ${hasMaster ? 'COALESCE(m.title, p.name)' : 'p.name'} AS name,
-           ${hasMaster ? 'm.category_path' : 'p.category_path'} AS category_path,
-           p.stock, p.b2b_price, ${hasMaster ? 'COALESCE(m.image_url, p.image_url)' : 'p.image_url'} AS image_url
-    ${sc.from}
-    ORDER BY CAST(${key} AS INTEGER) ASC, ${key} ASC
-    LIMIT ? OFFSET ?
-  `).all(...sc.fromArgs, limit, offset);
-
-  // 总数：无关键词搜索时读分类计数快照；快照尚未生成或有关键词时才实时计数
+  // 总数：无关键词搜索时读分类计数快照；快照尚未生成或有关键词时才实时计数。
+  // total = SKU 数，famTotal = 产品数（按父子合并）
   let total = null;
+  let famTotal = null;
   if (!q) {
     const stats = Q_STATS.all(country);
     if (stats.length) {
       const pick = category === null ? stats.filter(s => isTopLevel(s.category)) : stats.filter(s => s.category === category);
       total = pick.reduce((s, r) => s + (inStock ? r.in_stock : r.total), 0);
+      if (grouped && pick.every(r => r.families != null)) {
+        famTotal = pick.reduce((s, r) => s + (inStock ? r.families_in_stock : r.families), 0);
+      }
       // 只看未上架：快照总数 − 本范围内该店铺已上架数（从已上架表出发计数，不扫整个分类）
-      if (unlisted) total = Math.max(0, total - db.prepare(sc.listedCountSql).get(...sc.listedCountArgs).c);
+      if (unlisted) {
+        total = Math.max(0, total - db.prepare(sc.listedCountSql).get(...sc.listedCountArgs).c);
+        if (famTotal !== null) famTotal = Math.max(0, famTotal - fullyListedFamilies(sc.family));
+      }
+      // 快照还没有产品数（刚升级、计数子进程还没跑完）：先按 SKU 显示，不实时数整个国家
+      if (famTotal === null) grouped = false;
     }
   }
-  if (total === null) total = db.prepare(`SELECT COUNT(*) AS c ${sc.from}`).get(...sc.fromArgs).c;
+  if (total === null) {
+    const c = db.prepare(`SELECT COUNT(*) AS c${grouped ? `, COUNT(DISTINCT ${FAMILY_KEY}) AS f` : ''} ${sc.from}`).get(...sc.fromArgs);
+    total = c.c;
+    if (grouped) famTotal = c.f;
+  }
 
-  // 当前页哪些已在该店铺上架（最多 60 个主键查询）
+  const rows = grouped
+    // 每组只取范围内排在最前的子体当代表，分页按组
+    ? db.prepare(`
+        SELECT m.sku AS code, COALESCE(m.title, p.name) AS name, m.category_path, p.stock, p.b2b_price,
+               COALESCE(m.image_url, p.image_url) AS image_url, m.family
+        ${sc.family.pageFrom}
+        ORDER BY CAST(m.sku AS INTEGER) ASC, m.sku ASC
+        LIMIT ? OFFSET ?
+      `).all(...sc.family.pageArgs, limit, offset)
+    : db.prepare(`
+        SELECT ${key} AS code, ${hasMaster ? 'COALESCE(m.title, p.name)' : 'p.name'} AS name,
+               ${hasMaster ? 'm.category_path' : 'p.category_path'} AS category_path,
+               p.stock, p.b2b_price, ${hasMaster ? 'COALESCE(m.image_url, p.image_url)' : 'p.image_url'} AS image_url
+        ${sc.from}
+        ORDER BY CAST(${key} AS INTEGER) ASC, ${key} ASC
+        LIMIT ? OFFSET ?
+      `).all(...sc.fromArgs, limit, offset);
+
+  // 按父子合并：当前页每组的全部子体（最多 60 组，按 F-SKU 走索引）
+  const members = new Map();
+  if (grouped) {
+    const fams = [...new Set(rows.map(r => r.family).filter(Boolean))];
+    if (fams.length) {
+      for (const v of familyMembers(country, fams)) {
+        if (!members.has(v.family)) members.set(v.family, []);
+        members.get(v.family).push(v);
+      }
+    }
+  }
+  const variantsOf = (r) => (r.family && members.get(r.family)) || [r];
+
+  // 当前页哪些已在该店铺上架（按父子合并时查每组的全部子体）
   let listed = new Set();
   if (store && rows.length) {
-    const ph = rows.map(() => '?').join(',');
-    listed = new Set(db.prepare(`SELECT code FROM store_listed_skus WHERE user_id = ? AND shop = ? AND country = ? AND code IN (${ph})`)
-      .all(owner, store, country, ...rows.map(r => r.code)).map(r => r.code));
+    const codes = grouped ? rows.flatMap(r => variantsOf(r).map(v => v.code)) : rows.map(r => r.code);
+    for (let i = 0; i < codes.length; i += 500) {
+      const chunk = codes.slice(i, i + 500);
+      db.prepare(`SELECT code FROM store_listed_skus WHERE user_id = ? AND shop = ? AND country = ? AND code IN (${chunk.map(() => '?').join(',')})`)
+        .all(owner, store, country, ...chunk).forEach(x => listed.add(x.code));
+    }
   }
 
   const factor = priceFactor(country, req.user.id);
   res.json({
     country,
-    total,
-    rows: rows.map(({ b2b_price, ...r }) => ({
-      ...r, name: brandText(r.name), category_path: brandText(r.category_path),
-      price: toPrice(b2b_price, factor),
-      ...(store ? { listed: listed.has(r.code) } : {}),
-    })),
+    grouped,
+    total: grouped ? famTotal : total,
+    sku_total: total,
+    rows: rows.map(({ b2b_price, family, ...r }) => {
+      const base = { ...r, name: brandText(r.name), category_path: brandText(r.category_path), price: toPrice(b2b_price, factor) };
+      if (!grouped) return { ...base, ...(store ? { listed: listed.has(r.code) } : {}) };
+      const vs = variantsOf({ ...r, family, b2b_price });
+      const prices = vs.map(v => toPrice(v.b2b_price, factor));
+      const listedN = store ? vs.filter(v => listed.has(v.code)).length : 0;
+      return {
+        ...base,
+        price: Math.min(...prices),
+        price_max: Math.max(...prices),
+        stock: vs.reduce((s, v) => s + (Number(v.stock) || 0), 0),
+        variants: vs.length,
+        in_stock_variants: vs.filter(v => v.stock > 0).length,
+        codes: vs.map(v => v.code),
+        labels: variantLabels(vs).slice(0, 8),
+        ...(store ? { listed: listedN === vs.length, listed_count: listedN } : {}),
+      };
+    }),
   });
 });
 
