@@ -43,6 +43,8 @@ const AdminRecharges = lazyWithRetry(() => import('./pages/admin/AdminRecharges.
 const Catalog = lazyWithRetry(() => import('./pages/Catalog.jsx'));
 const CatalogDetail = lazyWithRetry(() => import('./pages/CatalogDetail.jsx'));
 const PhoneCases = lazyWithRetry(() => import('./pages/PhoneCases.jsx'));
+const DropHR = lazyWithRetry(() => import('./pages/DropHR.jsx'));
+const DropHRDetail = lazyWithRetry(() => import('./pages/DropHRDetail.jsx'));
 const SolidWoodFurniture = lazyWithRetry(() => import('./pages/SolidWoodFurniture.jsx'));
 const SolidWoodDetail = lazyWithRetry(() => import('./pages/SolidWoodDetail.jsx'));
 
@@ -88,6 +90,8 @@ export default function App() {
             <Route path="/admin/catalog" element={<Lazy><Catalog /></Lazy>} />
             <Route path="/admin/catalog/bestsellers" element={<Navigate to="/admin/catalog?view=best" replace />} />
             <Route path="/admin/catalog/phone-cases" element={<Lazy><PhoneCases /></Lazy>} />
+            <Route path="/admin/catalog/drophr" element={<Lazy><DropHR /></Lazy>} />
+            <Route path="/admin/catalog/drophr/:sku" element={<Lazy><DropHRDetail /></Lazy>} />
             <Route path="/admin/catalog/solid-wood-furniture" element={<Lazy><SolidWoodFurniture /></Lazy>} />
             <Route path="/admin/catalog/solid-wood-furniture/:country/:sku" element={<Lazy><SolidWoodDetail /></Lazy>} />
             <Route path="/admin/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />
@@ -110,6 +114,8 @@ export default function App() {
             <Route path="/catalog" element={<Lazy><Catalog /></Lazy>} />
             <Route path="/catalog/bestsellers" element={<Navigate to="/catalog?view=best" replace />} />
             <Route path="/catalog/phone-cases" element={<Lazy><PhoneCases /></Lazy>} />
+            <Route path="/catalog/drophr" element={<Lazy><DropHR /></Lazy>} />
+            <Route path="/catalog/drophr/:sku" element={<Lazy><DropHRDetail /></Lazy>} />
             <Route path="/catalog/solid-wood-furniture" element={<Lazy><SolidWoodFurniture /></Lazy>} />
             <Route path="/catalog/solid-wood-furniture/:country/:sku" element={<Lazy><SolidWoodDetail /></Lazy>} />
             <Route path="/catalog/:country/:code" element={<Lazy><CatalogDetail /></Lazy>} />

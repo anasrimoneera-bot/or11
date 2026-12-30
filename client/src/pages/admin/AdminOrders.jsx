@@ -359,6 +359,7 @@ export default function AdminOrders() {
               </div>
               <div className="text-xs text-gray-600 mb-1 truncate">
                 {o.display_name || o.username} · {o.country} / {o.shop_name || '-'}
+                {o.supplier === 'drophr' && <span className="badge bg-amber-100 text-amber-800 ml-1">DropHR</span>}
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
                 <div>亚马逊：<b>{amazonSym(o.country)}{sales.toFixed(2)}</b></div>
@@ -459,7 +460,10 @@ export default function AdminOrders() {
                     title="把订单归属改到另一个分销商账号"
                   >👤 分配</button>
                 </td>
-                <td className="px-3 py-2">{o.country} / {o.shop_name || '-'}</td>
+                <td className="px-3 py-2">
+                  {o.country} / {o.shop_name || '-'}
+                  {o.supplier === 'drophr' && <span className="badge bg-amber-100 text-amber-800 ml-1">DropHR</span>}
+                </td>
                 <td className="px-3 py-2 text-right">
                   <EditableAmount
                     value={o.amazon_amount || 0}

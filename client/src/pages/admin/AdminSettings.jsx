@@ -13,6 +13,7 @@ export default function AdminSettings({ user }) {
       <AutoSyncCard />
       <AmazonRatesCard />
       <DropxlAccountsCard />
+      <HomerootsCard />
       {user?.is_owner && <SmtpCard />}
       {user?.is_owner && <AftersalesMailCard />}
     </div>
@@ -610,6 +611,98 @@ function AccountEditor({ account, onClose, onSaved }) {
             </button>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// DropHR（HomeRoots）API：Personal Access Token 只写不读（只显示末 4 位）；产品 + 订单状态自动同步
+function HomerootsCard() {
+  const [cfg, setCfg] = useState(null);
+  const [f, setF] = useState({ token: '', base_url: '', category_ids: '', statuses: '', enabled: false });
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(null);
+  const load = () => api.get('/homeroots/admin/config').then(r => {
+    setCfg(r.data);
+    setF(p => ({ ...p, base_url: r.data.base_url, category_ids: r.data.category_ids, statuses: r.data.statuses, enabled: r.data.enabled }));
+  }).catch(e => setMsg({ ok: false, text: e.response?.data?.error || '读取配置失败' }));
+  useEffect(() => { load(); }, []);
+  // 同步进行中每 5 秒刷新一次进度
+  useEffect(() => {
+    if (!cfg?.sync?.running) return;
+    const t = setTimeout(() => api.get('/homeroots/admin/config').then(r => setCfg(r.data)).catch(() => {}), 5000);
+    return () => clearTimeout(t);
+  }, [cfg]);
+
+  const run = async (kind, fn) => {
+    setBusy(kind); setMsg(null);
+    try { await fn(); } catch (e) { setMsg({ ok: false, text: e.response?.data?.error || '操作失败' }); } finally { setBusy(''); }
+  };
+  const save = () => run('save', async () => {
+    const { data } = await api.put('/homeroots/admin/config', { ...f, token: f.token.trim() || undefined });
+    setF(p => ({ ...p, token: '' }));
+    setCfg(c => ({ ...c, ...data }));
+    setMsg({ ok: true, text: '已保存' });
+  });
+  const test = () => run('test', async () => {
+    const { data } = await api.post('/homeroots/admin/test');
+    setMsg(data.ok ? { ok: true, text: `✓ 连接成功：共 ${data.total ?? '?'} 个产品${data.sample ? `，例如「${data.sample}」` : ''}` } : { ok: false, text: `✗ ${data.error}` });
+  });
+  const sync = () => run('sync', async () => { await api.post('/homeroots/admin/sync'); await load(); setMsg({ ok: true, text: '已开始同步' }); });
+
+  if (!cfg) return <div className="bg-white rounded-xl shadow p-5 text-sm text-gray-400">{msg ? msg.text : '加载中...'}</div>;
+  const s = cfg.sync || {};
+  const last = s.last;
+  return (
+    <div className="bg-white rounded-xl shadow p-5 space-y-4">
+      <div className="border-b pb-3">
+        <div className="font-semibold">🏠 DropHR（HomeRoots）API</div>
+        <div className="text-xs text-gray-500 mt-1">
+          填 HomeRoots 给的 Personal Access Token 后，产品会同步到「产品展示 → DropHR」（只有美国）。
+          分销商下单时 SKU 填 HR 开头的编号；确认采购时订单自动推送到 HomeRoots，之后自动同步发货状态和跟踪号。
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3 text-sm">
+        <label className="space-y-1 sm:col-span-2">
+          <span className="text-xs text-gray-500">Personal Access Token {cfg.has_token ? `（已配置，尾号 ${cfg.token_tail}；留空不修改）` : '（未配置）'}</span>
+          <input type="password" autoComplete="new-password" className="field" value={f.token} onChange={e => setF({ ...f, token: e.target.value })}
+            placeholder={cfg.has_token ? '••••••••' : '粘贴 Token'} />
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs text-gray-500">API 地址</span>
+          <input className="field" value={f.base_url} onChange={e => setF({ ...f, base_url: e.target.value })} placeholder={cfg.default_base_url} />
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs text-gray-500">只同步这些分类 ID（可空，多个用逗号隔开）</span>
+          <input className="field" value={f.category_ids} onChange={e => setF({ ...f, category_ids: e.target.value })} placeholder="空 = 全部" />
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs text-gray-500">只同步这些产品等级（可空：basic / bronze / silver / gold / platinum / diamond）</span>
+          <input className="field" value={f.statuses} onChange={e => setF({ ...f, statuses: e.target.value })} placeholder="空 = 全部" />
+        </label>
+        <label className="flex items-center gap-2 self-end pb-2 cursor-pointer">
+          <input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} />
+          <span>自动同步（每轮跑完隔 1 小时再跑）</span>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button onClick={save} disabled={!!busy} className="btn btn-primary text-sm">{busy === 'save' ? '保存中...' : '保存'}</button>
+        <button onClick={test} disabled={!!busy || !cfg.has_token} className="btn btn-secondary text-sm">{busy === 'test' ? '测试中...' : '测试连接'}</button>
+        <button onClick={sync} disabled={!!busy || !cfg.has_token || !!s.running} className="btn btn-secondary text-sm">
+          {s.running ? '同步中...' : '立即同步'}
+        </button>
+      </div>
+      {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
+      <div className="text-xs text-gray-500 space-y-1 border-t pt-3">
+        <div>已同步产品 {s.total || 0} 个，有库存 {s.in_stock || 0} 个</div>
+        {s.running && <div className="text-brand">同步中：{s.running.phase === 'list' ? '产品列表' : '价格库存'} {s.running.done}{s.running.total ? ` / ${s.running.total}` : ''}</div>}
+        {last && (
+          <div className={last.ok ? '' : 'text-red-600'}>
+            上次同步 {new Date(last.finished_at).toLocaleString()}：
+            {last.ok ? `产品 ${last.products} 个，价格库存 ${last.checked} 个${last.failed ? `（失败 ${last.failed}）` : ''}` : `失败：${last.error}`}
+            {last.orders?.checked ? `；订单状态 ${last.orders.checked} 单` : ''}
+          </div>
+        )}
       </div>
     </div>
   );

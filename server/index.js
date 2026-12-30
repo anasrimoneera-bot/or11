@@ -31,6 +31,7 @@ app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/tools', require('./routes/tools'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/solidwood', require('./routes/solidwood'));
+app.use('/api/homeroots', require('./routes/homeroots'));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 
@@ -94,6 +95,10 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     catch (e) { console.error('[scheduler] failed to start:', e); }
   } else {
     console.log('[scheduler] disabled by env DISABLE_AUTO_SYNC=1');
+  }
+  // DropHR（HomeRoots）产品 + 订单状态同步：单独调度，系统设置里开了自动同步才跑
+  if (process.env.DISABLE_AUTO_SYNC !== '1') {
+    try { require('./homerootsJobs').startScheduler(); } catch (e) { console.error('[homeroots] scheduler failed to start:', e); }
   }
 });
 

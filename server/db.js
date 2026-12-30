@@ -478,6 +478,40 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_master_recycle_batch ON master_recycle(b
   }
 })();
 
+// DropHR（HomeRoots，只有美国）：产品列表接口给资料，库存接口逐个给价格 / 库存。
+// sku = 'HR' + ocid（ERP 里下单、选品用它，和 DropLJ 的纯数字 SKU 区分开）；JSON 列存数组 / 对象原样。
+// cost 相关：price 原价、sales_price 促销价（sales_start ~ sales_end 内生效）、shipping_cost 运费，只在服务端算价用。
+db.exec(`CREATE TABLE IF NOT EXISTS homeroots_products (
+  ocid INTEGER PRIMARY KEY,
+  sku TEXT NOT NULL UNIQUE,
+  barcode TEXT,
+  title TEXT,
+  description TEXT,
+  bullets TEXT,
+  images TEXT,
+  attributes TEXT,
+  specs TEXT,
+  price REAL,
+  sales_price REAL,
+  sales_start TEXT,
+  sales_end TEXT,
+  shipping_cost REAL,
+  stock INTEGER DEFAULT 0,
+  eta TEXT,
+  leadtime INTEGER,
+  list_seen_at TEXT,
+  inventory_at TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_products(inventory_at)');
+
+// 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。
+// 确认采购时按它决定推送到哪个供应商；DropHR 订单的供应商单号存在 dropxl_order_id（HomeRoots 发票号）。
+(function ensureOrderSupplierColumn() {
+  const cols = new Set(db.prepare('PRAGMA table_info(purchase_orders)').all().map(c => c.name));
+  if (!cols.has('supplier')) db.exec('ALTER TABLE purchase_orders ADD COLUMN supplier TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier ON purchase_orders(supplier, status)');
+})();
+
 // 首次启动：把 .env 的 DROPXL_API_EMAIL / DROPXL_API_TOKEN 作为美国账户种子数据
 // （DropXL 每个国家独立账户独立 token，初版只配置了美国）
 (function seedUsDropxlAccount() {

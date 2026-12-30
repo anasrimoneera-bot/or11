@@ -6,6 +6,7 @@ const { brandText } = require('../brand');
 const { displayPath, zhLeaf, zhPath } = require('../categoryI18n');
 const { buildScope, Q_HAS_MASTER, FAMILY_KEY } = require('../catalogScope');
 const { imageUrls: solidwoodImages } = require('../solidwood');
+const homeroots = require('../homeroots');
 
 // 产品展示（分销商可用）：商品资料优先取销售总表（标题 / 属性 / 描述 / 分类 / 图片1-9），
 // 未上传总表的国家回落到 API 同步的名称 / 分类；库存取库存文件（dropxl_products）。
@@ -269,6 +270,7 @@ router.get('/stores', (req, res) => {
 const BEST_WINDOWS = [3, 7, 10, 15];
 const Q_LAST_SYNC = db.prepare("SELECT MAX(uploaded_at) AS at FROM inventory_uploads WHERE country = ? AND source = 'api'");
 const Q_HW_UPDATED = db.prepare('SELECT MAX(updated_at) AS at FROM solidwood_products WHERE country = ?');
+const Q_HR_UPDATED = db.prepare('SELECT MAX(inventory_at) AS at FROM homeroots_products');
 const Q_DROPS_SINCE = db.prepare('SELECT MIN(day) AS day FROM stock_drops WHERE source = ? AND country = ?');
 const dayCut = (n) => new Date(Date.now() - (n - 1) * 86400000).toISOString().slice(0, 10);
 const inList = (codes) => codes.map(() => '?').join(',');
@@ -300,6 +302,17 @@ const BEST_SOURCES = {
       FROM solidwood_products p LEFT JOIN solidwood_images i ON i.sku = p.sku
       WHERE p.country = ? AND p.sku IN (${inList(codes)})
     `).all(country, ...codes).map(({ files, ...r }) => ({ ...r, image_url: solidwoodImages(r.code, files)[0] || null })),
+  },
+  drophr: {
+    countries: [homeroots.COUNTRY],
+    lastChange: () => Q_HR_UPDATED.get().at,
+    scopeJoin: () => 'JOIN homeroots_products m ON m.sku = d.code',
+    info: (country, codes) => db.prepare(`
+      SELECT sku, title, stock, images, price, sales_price, sales_start, sales_end, shipping_cost
+      FROM homeroots_products WHERE sku IN (${inList(codes)})
+    `).all(...codes).map(p => ({
+      code: p.sku, name: p.title, stock: p.stock, image_url: homeroots.firstImage(p.images), b2b_price: homeroots.costOf(p),
+    })),
   },
 };
 
