@@ -40,14 +40,36 @@ function client() {
 // 报错只带状态码和接口返回的提示，不带请求头（里面有 token）
 function apiError(e) {
   const d = e.response?.data;
-  const msg = (d && (d.message || d.error || (typeof d === 'string' ? d.slice(0, 200) : ''))) || e.message || String(e);
+  let msg = (d && (d.message || d.error || (typeof d === 'string' ? d.slice(0, 200) : ''))) || e.message || String(e);
+  // 422 时带上哪个参数不对（{ errors: { category_id: ['...'] } }）
+  if (d && d.errors && typeof d.errors === 'object') {
+    const detail = Object.entries(d.errors).map(([k, v]) => `${k}：${[].concat(v).join(' ')}`).join('；');
+    if (detail) msg += `（${detail.slice(0, 300)}）`;
+  }
   const err = new Error(e.response ? `HomeRoots ${e.response.status}：${msg}` : `HomeRoots 连接失败：${msg}`);
   err.status = e.response?.status;
   return err;
 }
 const call = (fn) => fn(client()).then(r => r.data, (e) => { throw apiError(e); });
 
+// 产品列表必须带 category_id（分类 c_id）和 status（产品等级），不带返回 422
 const listProducts = (params) => call(c => c.get('/v1/buyer/product/list', { params }));
+const STATUSES = ['basic', 'bronze', 'silver', 'gold', 'platinum', 'diamond'];
+// 分类树（HomeRoots 网站自己用的公开接口）：{ 序号: { c_id, c_name, c_is_active, children: { … } } }
+const categoryTree = () => call(c => c.get('/v2/buyer/get-categories-tree'));
+// 分类树 → 最底层的有效分类 [{ id, name }]（产品挂在最底层分类上，上层不重复查）
+function leafCategories(tree) {
+  const out = [];
+  const list = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
+  const walk = (node) => {
+    if (!node || String(node.c_is_active) === '0') return;
+    const kids = list(node.children);
+    if (!kids.length && Number.isInteger(Number(node.c_id))) out.push({ id: Number(node.c_id), name: node.c_name || '' });
+    kids.forEach(walk);
+  };
+  list(tree?.data ?? tree).forEach(walk);
+  return out;
+}
 const inventoryInfo = (ocid) => call(c => c.get(`/v2/buyer/inventory/info/${encodeURIComponent(ocid)}`));
 const createOrder = (body) => call(c => c.post('/v1/buyer/orders', body));
 const orderStatus = (po) => call(c => c.get('/v1/buyer/orders/status', { params: { po_number: po } }));
@@ -121,6 +143,6 @@ function mapOrderStatus(s) {
 
 module.exports = {
   COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting,
-  listProducts, inventoryInfo, createOrder, orderStatus, costOf,
+  listProducts, STATUSES, categoryTree, leafCategories, inventoryInfo, createOrder, orderStatus, costOf,
   splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
 };

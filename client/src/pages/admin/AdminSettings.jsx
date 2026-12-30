@@ -646,7 +646,9 @@ function HomerootsCard() {
   });
   const test = () => run('test', async () => {
     const { data } = await api.post('/homeroots/admin/test');
-    setMsg(data.ok ? { ok: true, text: `✓ 连接成功：共 ${data.total ?? '?'} 个产品${data.sample ? `，例如「${data.sample}」` : ''}` } : { ok: false, text: `✗ ${data.error}` });
+    setMsg(data.ok
+      ? { ok: true, text: `✓ 连接成功：要同步 ${data.categories} 个分类；分类「${data.category?.name || data.category?.id}」${data.status} 等级有 ${data.total ?? '?'} 个产品${data.sample ? `，例如「${data.sample}」` : ''}` }
+      : { ok: false, text: `✗ ${data.error}` });
   });
   const sync = () => run('sync', async () => { await api.post('/homeroots/admin/sync'); await load(); setMsg({ ok: true, text: '已开始同步' }); });
 
@@ -673,7 +675,7 @@ function HomerootsCard() {
           <input className="field" value={f.base_url} onChange={e => setF({ ...f, base_url: e.target.value })} placeholder={cfg.default_base_url} />
         </label>
         <label className="space-y-1">
-          <span className="text-xs text-gray-500">只同步这些分类 ID（可空，多个用逗号隔开）</span>
+          <span className="text-xs text-gray-500">只同步这些分类 ID（可空 = HomeRoots 全部分类；多个用逗号隔开）</span>
           <input className="field" value={f.category_ids} onChange={e => setF({ ...f, category_ids: e.target.value })} placeholder="空 = 全部" />
         </label>
         <label className="space-y-1">

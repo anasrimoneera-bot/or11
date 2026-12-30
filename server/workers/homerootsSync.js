@@ -37,17 +37,31 @@ const addDrop = db.prepare(`INSERT INTO stock_drops (source, country, code, day,
   ON CONFLICT(source, country, code, day) DO UPDATE SET qty = stock_drops.qty + excluded.qty`);
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 
-async function syncList(now) {
+// 要翻的 分类 × 等级：没填分类 = HomeRoots 分类树里全部最底层分类；没填等级 = 全部 6 个等级
+async function listCombos() {
   const { categoryIds, statuses } = hr.config();
-  // 没填分类 / 等级就不带这个参数
-  const combos = [];
-  for (const category_id of categoryIds.length ? categoryIds : [null]) {
-    for (const status of statuses.length ? statuses : [null]) combos.push({ category_id, status });
+  let cats = categoryIds;
+  if (!cats.length) {
+    let tree;
+    try { tree = await paced(() => hr.categoryTree()); } catch (e) {
+      throw new Error(`取不到 HomeRoots 分类列表（${e.message}），请在系统设置里填要同步的分类 ID`);
+    }
+    cats = hr.leafCategories(tree).map(c => String(c.id));
+    if (!cats.length) throw new Error('HomeRoots 分类列表是空的，请在系统设置里填要同步的分类 ID');
   }
+  const combos = [];
+  for (const category_id of cats) {
+    for (const status of statuses.length ? statuses : hr.STATUSES) combos.push({ category_id, status });
+  }
+  return combos;
+}
+
+async function syncList(now) {
+  const combos = await listCombos();
   let seen = 0, complete = true;
   for (const c of combos) {
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const params = { page, ...(c.category_id ? { category_id: c.category_id } : {}), ...(c.status ? { status: c.status } : {}) };
+      const params = { page, category_id: c.category_id, status: c.status };
       const data = await paced(() => hr.listProducts(params));
       const items = Array.isArray(data?.data) ? data.data : [];
       db.transaction(() => {
