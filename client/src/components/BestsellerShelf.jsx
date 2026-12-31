@@ -59,8 +59,8 @@ export function ListedChips({ listed, shops }) {
   );
 }
 
-// 已选几个爆款 + 选中全部 + 生成选品码
-export function PickBar({ country, count, allMode, total, shopsCount, picking, onSelectAll, onClear, onGenerate }) {
+// 已选几个爆款 + 选中全部 + 带上同组父子体（withFamily 为 null = 这个来源没有父子数据，不显示）+ 生成选品码
+export function PickBar({ country, count, allMode, total, shopsCount, picking, onSelectAll, onClear, onGenerate, withFamily = null, onWithFamily }) {
   if (!PICK_COUNTRIES.includes(country)) {
     return <div className="text-xs text-gray-500">选品码只支持 {PICK_COUNTRIES.join(' / ')}</div>;
   }
@@ -69,21 +69,27 @@ export function PickBar({ country, count, allMode, total, shopsCount, picking, o
       <span className="text-gray-600">{allMode ? `已选全部 ${total} 个爆款` : `已选 ${count} 个爆款`}</span>
       {!allMode && total > 0 && <button type="button" className="text-xs text-brand hover:underline" onClick={onSelectAll}>选中全部 {total} 个</button>}
       {(allMode || count > 0) && <button type="button" className="text-xs text-gray-500 hover:underline" onClick={onClear}>清空</button>}
+      {withFamily != null && (
+        <label className="inline-flex items-center gap-1 text-xs text-gray-600 cursor-pointer ml-auto" title="选中的爆款有父子变体（同一 F-SKU）时，同组的其他子体也一起放进选品码（店铺已上架的照样跳过）">
+          <input type="checkbox" checked={withFamily} onChange={e => onWithFamily(e.target.checked)} /> 带上同组父子体
+        </label>
+      )}
       <button type="button" onClick={onGenerate} disabled={picking || !(allMode || count) || !shopsCount}
         title={!shopsCount ? '先在上面选店铺' : ''}
-        className="btn btn-primary text-xs py-1 px-2 ml-auto disabled:opacity-50">
+        className={`btn btn-primary text-xs py-1 px-2 disabled:opacity-50 ${withFamily == null ? 'ml-auto' : ''}`}>
         🎯 {picking ? '生成中…' : `为所选 ${shopsCount} 个店铺生成选品码`}
       </button>
     </div>
   );
 }
 
-// 生成结果：每个店铺一个选品码（该店铺都已上架的跳过）
-export function PickResults({ results, onClose }) {
+// 生成结果：每个店铺一个选品码（该店铺都已上架的跳过）；familyAdded = 带上的同组父子体个数
+export function PickResults({ results, familyAdded = 0, onClose }) {
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-md space-y-3" onClick={e => e.stopPropagation()} role="dialog" aria-label="选品码">
         <div className="font-bold">🎯 选品码已生成</div>
+        {familyAdded > 0 && <div className="text-xs text-gray-500">已带上选中爆款的同组父子体 {familyAdded} 个（各店铺已上架的照样跳过）</div>}
         <div className="space-y-2">
           {results.map(r => (
             <div key={r.store} className="border rounded-lg p-2.5">

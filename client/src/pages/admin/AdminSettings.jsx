@@ -701,22 +701,45 @@ function HomerootsCard() {
         {s.running && (
           <div className="text-brand">
             {s.running.phase === 'list'
-              ? `同步中：产品列表，已取 ${s.running.done} 个${s.running.combos ? `（分类 × 等级 第 ${s.running.combo} / ${s.running.combos} 组）` : ''}`
+              ? `同步中：产品列表，这次已取 ${s.running.done} 个${s.running.combos ? `（分类 × 等级 已翻完 ${s.running.combo} / ${s.running.combos} 组）` : ''}`
               : `同步中：价格库存 ${s.running.done}${s.running.total ? ` / ${s.running.total}` : ''}`}
           </div>
         )}
         {last && (
           <div className={last.ok ? '' : 'text-red-600'}>
             上次同步 {new Date(last.finished_at).toLocaleString()}：
-            {last.ok
-              ? `产品 ${last.products} 个，价格库存 ${last.checked} 个${last.failed ? `（失败 ${last.failed}）` : ''}${last.list_failed ? `；${last.list_failed} / ${last.combos} 组分类重试后仍失败，已跳过` : ''}`
-              : `失败：${last.error}`}
+            {last.ok ? hrSyncSummary(last) : `失败：${last.error}`}
             {last.orders?.checked ? `；订单状态 ${last.orders.checked} 单` : ''}
           </div>
         )}
+        <div className="text-gray-400">
+          每次同步接着上次的进度：产品列表每 24 小时完整翻一轮，没翻完的下次从断开的那一页接着翻；价格库存每次最多查 2 小时，最久没查过的先查。
+        </div>
       </div>
     </div>
   );
+}
+
+// DropHR 上次同步结果（server/workers/homerootsSync.js 的 done 结果）
+function hrSyncSummary(last) {
+  const parts = [];
+  if (last.list_skipped) {
+    const hours = Math.max(1, Math.round((Date.now() - Date.parse(last.list_done_at)) / 3600000));
+    parts.push(`产品列表 ${hours} 小时前刚翻完一轮，这次没重翻`);
+  } else {
+    let t = `产品列表这次取了 ${last.products} 个，分类 × 等级 已翻完 ${last.combos_done ?? '?'} / ${last.combos} 组`;
+    if (last.list_closed) t += last.complete ? '（这一轮全部翻完）' : `（这一轮结束，${last.gave_up} 组多次失败已放弃）`;
+    else if (last.combos_done != null) t += '（下次接着翻）';
+    if (last.list_failed) t += `，${last.list_failed} 组这次失败、下次再试`;
+    parts.push(t);
+  }
+  let inv = `价格库存查了 ${last.checked} 个`;
+  if (last.missing) inv += `，${last.missing} 个 HomeRoots 查不到（按缺货）`;
+  if (last.failed) inv += `，失败 ${last.failed} 个`;
+  if (last.remaining) inv += `，还有 ${last.remaining} 个下次接着查`;
+  parts.push(inv);
+  if (last.zeroed) parts.push(`${last.zeroed} 个已下架清 0`);
+  return parts.join('；');
 }
 
 // 外观专利检测（月亮树）API Key：只写不读，接口只返回末 4 位

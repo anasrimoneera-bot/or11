@@ -9,6 +9,12 @@ const hr = require('../homeroots');
 const CONCURRENCY = Math.max(1, Number(process.env.HOMEROOTS_CONCURRENCY) || 6);
 const MIN_GAP_MS = Number(process.env.HOMEROOTS_MIN_INTERVAL_MS) || 150;
 const MAX_PAGES = 5000; // 一个分类最多翻这么多页（每页 50）
+// 一次同步最多翻列表 / 查价格库存多久，没做完的下一次接着做（每次同步都能结束，订单状态也按时同步）
+const LIST_MAX_MS = Number(process.env.HOMEROOTS_LIST_MAX_MS) || 3600 * 1000;
+const INVENTORY_MAX_MS = Number(process.env.HOMEROOTS_INVENTORY_MAX_MS) || 2 * 3600 * 1000;
+// 一轮列表翻完后隔多久才翻下一轮（期间每次同步只查价格库存）
+const LIST_REFRESH_MS = (Number(process.env.HOMEROOTS_LIST_REFRESH_HOURS) || 24) * 3600 * 1000;
+const MAX_COMBO_FAILS = 3; // 同一轮里一组失败这么多次就先放弃（这一轮不算完整，不清 0）
 process.on('disconnect', () => process.exit(1));
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const send = (m) => { if (process.send) process.send(m); };
@@ -51,16 +57,18 @@ async function paced(fn) {
   }
 }
 
-// 用 CONCURRENCY 个并行任务处理 items；任何一个抛错就不再领新任务，等手上的做完后把错误抛出
-async function pool(items, fn) {
+// 用 CONCURRENCY 个并行任务处理 items；任何一个抛错就不再领新任务，等手上的做完后把错误抛出。
+// stop() 返回 true（到了这次同步的时间上限）也不再领新任务；返回实际领了几个
+async function pool(items, fn, stop = () => false) {
   let next = 0, failure = null;
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
-    while (!failure && next < items.length) {
+    while (!failure && next < items.length && !stop()) {
       const i = next++;
       try { await fn(items[i], i); } catch (e) { failure = failure || e; }
     }
   }));
   if (failure) throw failure;
+  return next;
 }
 // Token 不对 / 没权限：后面每个请求都会一样失败，整轮停下
 const isAuthError = (e) => e.status === 401 || e.status === 403;
@@ -75,7 +83,7 @@ const upsertContent = db.prepare(`
 `);
 const updInventory = db.prepare(`
   UPDATE homeroots_products SET price = ?, sales_price = ?, sales_start = ?, sales_end = ?, shipping_cost = ?,
-    stock = ?, eta = ?, leadtime = ?, inventory_at = ? WHERE ocid = ?
+    stock = ?, eta = ?, leadtime = ?, inventory_at = ?, inventory_missing = 0 WHERE ocid = ?
 `);
 const addDrop = db.prepare(`INSERT INTO stock_drops (source, country, code, day, qty) VALUES ('drophr', ?, ?, ?, ?)
   ON CONFLICT(source, country, code, day) DO UPDATE SET qty = stock_drops.qty + excluded.qty`);
@@ -112,34 +120,74 @@ async function listCombos() {
   return combos;
 }
 
-// 一组（分类 × 等级）重试后还失败就跳过、记下来，接着翻下一组；全部失败或 Token 不对才整轮失败
-async function syncList(now) {
+const Q_PROGRESS = db.prepare('SELECT category_id, status, cycle, next_page, products, done_at, fails FROM homeroots_list_progress');
+const saveProgress = db.prepare(`INSERT INTO homeroots_list_progress (category_id, status, cycle, next_page, products, done_at, fails)
+  VALUES (@category_id, @status, @cycle, @next_page, @products, @done_at, @fails)
+  ON CONFLICT(category_id, status) DO UPDATE SET cycle = excluded.cycle, next_page = excluded.next_page,
+    products = excluded.products, done_at = excluded.done_at, fails = excluded.fails`);
+const comboKey = (c) => `${c.category_id}|${c.status}`;
+
+// 产品列表：一轮 = 全部 分类 × 等级 各翻一遍，可以跨好几次同步——每翻完一页记下进度，中断 / 到时间后下次接着翻。
+// 上一轮结束不到 LIST_REFRESH_MS 不开新一轮，只翻从没翻过的组（比如刚加的分类）。
+// 一组重试后还失败就先跳过，下次再试（同一轮失败 MAX_COMBO_FAILS 次放弃）；Token 不对整次失败
+async function syncList(started) {
+  const cfg = hr.config();
   const combos = await listCombos();
+  const rows = new Map(Q_PROGRESS.all().map(r => [comboKey(r), r]));
+  let cycle = cfg.listCycle;
+  const newOnly = !cycle && !!cfg.listDoneAt && Date.now() - Date.parse(cfg.listDoneAt) < LIST_REFRESH_MS;
+  if (!cycle && !newOnly) { cycle = started; hr.setSetting('homeroots_list_cycle', cycle); }
+  // 只翻新组时算进上一轮完整列表（list_seen_at 用那一轮的开始时间）
+  const mark = newOnly ? (cfg.lastListAt || started) : cycle;
+  const todo = [];
+  for (const c of combos) {
+    const r = rows.get(comboKey(c));
+    const mine = r && r.cycle === mark;
+    const settled = r && (r.done_at || r.fails >= MAX_COMBO_FAILS);
+    if (newOnly ? settled : mine && settled) continue;
+    todo.push({ ...c, page: mine ? r.next_page : 1, products: mine ? r.products : 0, fails: mine ? r.fails : 0 });
+  }
+  const before = combos.length - todo.length;
+  if (newOnly && !todo.length) return { skipped: true, combos: combos.length, listDoneAt: cfg.listDoneAt };
+
+  const deadline = Date.now() + LIST_MAX_MS;
   let seen = 0, finished = 0, failed = 0, lastError = null;
-  const progress = () => send({ type: 'progress', phase: 'list', done: seen, total: null, combo: finished, combos: combos.length });
+  const progress = () => send({ type: 'progress', phase: 'list', done: seen, total: null, combo: before + finished, combos: combos.length });
+  progress();
   // 几组同时翻（每组内部按页顺序翻）
-  await pool(combos, async (c) => {
+  await pool(todo, async (c) => {
     try {
-      await syncCombo(c, now, () => { seen++; });
+      if (await syncCombo(c, mark, deadline, () => { seen++; })) finished++;
     } catch (e) {
       if (isAuthError(e)) throw e;
       failed++;
       lastError = e;
-      if (failed <= 5) console.warn(`[homeroots-sync] 分类 ${c.category_id} / ${c.status} 跳过：${e.message}`);
+      saveProgress.run({ category_id: c.category_id, status: c.status, cycle: mark, next_page: c.page, products: c.products, done_at: null, fails: c.fails + 1 });
+      if (failed <= 5) console.warn(`[homeroots-sync] 分类 ${c.category_id} / ${c.status} 这次跳过：${e.message}`);
     }
-    finished++;
     progress();
-  });
-  if (failed && failed === combos.length) throw lastError;
-  return { seen, complete: !failed, failed, combos: combos.length };
+  }, () => Date.now() > deadline);
+  // 这一轮的组都翻完了（或放弃了）：这一轮结束；全部翻完才算完整列表。
+  // 列表翻失败不影响接着查价格库存（失败的组下次再翻）
+  const latest = new Map(Q_PROGRESS.all().map(r => [comboKey(r), r]));
+  const state = combos.map(c => latest.get(comboKey(c))).map(r => (r && r.cycle === mark ? (r.done_at ? 'done' : r.fails >= MAX_COMBO_FAILS ? 'gave_up' : 'open') : 'open'));
+  const done = state.filter(s => s === 'done').length;
+  const gaveUp = state.filter(s => s === 'gave_up').length;
+  return {
+    seen, failed, combos: combos.length, done, gaveUp, newOnly, cycle: mark, error: lastError?.message || null,
+    closed: !newOnly && done + gaveUp === combos.length, complete: !newOnly && done === combos.length,
+  };
 }
 
-// 翻完一组的全部页，返回存了几个产品；MAX_PAGES 还没翻完算失败（不能当拉全了去清 0）
-async function syncCombo(c, now, onProduct) {
-  let seen = 0;
-  for (let page = 1; page <= MAX_PAGES; page++) {
+// 从 c.page 接着翻一组，每页的产品和进度在同一个事务里存。翻完返回 true；到了时间上限返回 false（下次从下一页接着翻）。
+// MAX_PAGES 还没翻完算失败（不能当拉全了去清 0）
+async function syncCombo(c, mark, deadline, onProduct) {
+  let products = c.products;
+  for (let page = c.page; page <= MAX_PAGES; page++) {
+    if (Date.now() > deadline) return false;
     const data = await paced(() => hr.listProducts({ page, category_id: c.category_id, status: c.status }));
     const items = Array.isArray(data?.data) ? data.data : [];
+    const last = !items.length || page >= (Number(data?.meta?.last_page) || page);
     db.transaction(() => {
       for (const p of items) {
         if (!Number.isInteger(Number(p.ocid))) continue;
@@ -147,23 +195,47 @@ async function syncCombo(c, now, onProduct) {
           ocid: Number(p.ocid), sku: hr.skuOf(p.ocid), barcode: p.barcode || null, title: p.title || null,
           description: p.description || null, bullets: json(p.bullets), images: json(p.images), attributes: json(p.attributes),
           specs: json({ dimensions: p.product_dimensions || null, weight: p.product_weight || null, shipping: p.shipping || null }),
-          category_id: Number(c.category_id) || null, seen: now,
+          category_id: Number(c.category_id) || null, seen: mark,
         });
-        seen++;
+        products++;
         onProduct();
       }
-    })();
-    if (!items.length || page >= (Number(data?.meta?.last_page) || page)) return seen;
+      saveProgress.run({ category_id: c.category_id, status: c.status, cycle: mark, next_page: page + 1, products,
+        done_at: last ? new Date().toISOString() : null, fails: c.fails });
+    }).immediate();
+    if (last) return true;
   }
   throw new Error(`超过 ${MAX_PAGES} 页还没翻完`);
 }
 
-async function syncInventory(now) {
-  const day = now.slice(0, 10);
-  // 这次列表里有的产品，最久没查过价格库存的先查
-  const ocids = db.prepare('SELECT ocid FROM homeroots_products WHERE list_seen_at = ? ORDER BY inventory_at IS NOT NULL, inventory_at')
-    .all(now).map(r => r.ocid);
-  let done = 0, failed = 0, streak = 0;
+// HomeRoots 对查不到的产品返回 404：记成缺货、查过（排到队尾），不算失败，也不记入爆款分析
+const markMissing = db.prepare('UPDATE homeroots_products SET stock = 0, eta = NULL, inventory_at = ?, inventory_missing = 1 WHERE ocid = ?');
+const Q_PROBES = db.prepare(`SELECT ocid FROM homeroots_products WHERE price IS NOT NULL AND inventory_at IS NOT NULL AND inventory_missing = 0
+  ORDER BY inventory_at DESC LIMIT 3`);
+
+// 先拿上次查到过价格的几个产品试一下：都 404 说明是接口出了问题（不是个别产品查不到），停下，别把全部产品记成缺货
+async function probeInventory() {
+  const probes = Q_PROBES.all();
+  let lastError = null;
+  for (const { ocid } of probes) {
+    try { await paced(() => hr.inventoryInfo(ocid)); return; } catch (e) {
+      if (e.status !== 404) return;
+      lastError = e;
+    }
+  }
+  if (lastError) throw new Error(`价格库存接口对上次能查到的产品也返回 404，请检查 HomeRoots 接口地址 / 权限：${lastError.message}`);
+}
+
+// 列表里还在的产品（上一轮完整列表或正在翻的这一轮里出现过；还没完整翻完过就查全部），最久没查过的先查
+async function syncInventory(day) {
+  await probeInventory();
+  const since = hr.config().lastListAt;
+  const order = 'ORDER BY inventory_at IS NOT NULL, inventory_at';
+  const ocids = (since
+    ? db.prepare(`SELECT ocid FROM homeroots_products WHERE list_seen_at >= ? ${order}`).all(since)
+    : db.prepare(`SELECT ocid FROM homeroots_products ${order}`).all()).map(r => r.ocid);
+  const deadline = Date.now() + INVENTORY_MAX_MS;
+  let done = 0, checked = 0, missing = 0, failed = 0, streak = 0;
   await pool(ocids, async (ocid) => {
     try {
       const d = (await paced(() => hr.inventoryInfo(ocid)))?.data || {};
@@ -174,32 +246,47 @@ async function syncInventory(now) {
         updInventory.run(num(d.price), num(d.sales_price), d.sales_start || null, d.sales_end || null, num(d.shipping_cost),
           stock, d.eta || null, num(d.leadtime), new Date().toISOString(), ocid);
       })();
+      checked++;
       streak = 0;
     } catch (e) {
-      // Token 不对，或连续 20 个都失败（接口挂了）：停下，不再逐个重试几万次
-      if (isAuthError(e) || ++streak >= 20) throw new Error(`价格库存获取中断（已查 ${done - failed} 个）：${e.message}`);
-      failed++;
-      if (failed <= 3) console.warn(`[homeroots-sync] ocid ${ocid} 价格库存获取失败：${e.message}`);
+      if (e.status === 404) {
+        markMissing.run(new Date().toISOString(), ocid);
+        missing++;
+        streak = 0;
+      } else {
+        // Token 不对，或连续 20 个都失败（接口挂了）：停下，不再逐个重试几万次
+        if (isAuthError(e) || ++streak >= 20) throw new Error(`价格库存获取中断（已查 ${checked + missing} 个）：${e.message}`);
+        failed++;
+        if (failed <= 3) console.warn(`[homeroots-sync] ocid ${ocid} 价格库存获取失败：${e.message}`);
+      }
     }
     if (++done % 20 === 0 || done === ocids.length) send({ type: 'progress', phase: 'inventory', done, total: ocids.length });
-  });
-  return { checked: done - failed, failed };
+  }, () => Date.now() > deadline);
+  return { checked, missing, failed, remaining: ocids.length - done, inventory_total: ocids.length };
 }
 
 async function run() {
   const now = new Date().toISOString();
   try {
     const list = await syncList(now);
-    const inv = await syncInventory(now);
-    // 拉全了列表：这次和上一次都没出现的产品库存清 0（供应商下架），不记入爆款分析
+    // 这一轮列表结束：完整翻完时，这一轮和上一轮都没出现的产品库存清 0（供应商下架），不记入爆款分析
     let zeroed = 0;
-    const prev = hr.config().lastListAt;
-    if (list.complete && prev) {
-      zeroed = db.prepare('UPDATE homeroots_products SET stock = 0 WHERE stock <> 0 AND (list_seen_at IS NULL OR list_seen_at < ?)').run(prev).changes;
+    if (list.closed) {
+      const prev = hr.config().lastListAt;
+      if (list.complete && prev) {
+        zeroed = db.prepare('UPDATE homeroots_products SET stock = 0 WHERE stock <> 0 AND (list_seen_at IS NULL OR list_seen_at < ?)').run(prev).changes;
+      }
+      if (list.complete) hr.setSetting('homeroots_last_list_at', list.cycle);
+      hr.setSetting('homeroots_list_done_at', new Date().toISOString());
+      hr.setSetting('homeroots_list_cycle', '');
     }
-    if (list.complete) hr.setSetting('homeroots_last_list_at', now);
+    const inv = await syncInventory(now.slice(0, 10));
     db.prepare("DELETE FROM stock_drops WHERE source = 'drophr' AND day < date('now', '-30 day')").run();
-    send({ type: 'done', result: { products: list.seen, list_failed: list.failed, combos: list.combos, ...inv, zeroed, complete: list.complete } });
+    send({ type: 'done', result: {
+      products: list.seen || 0, list_failed: list.failed || 0, combos: list.combos, combos_done: list.done ?? list.combos,
+      list_skipped: !!list.skipped, list_done_at: list.listDoneAt || null, list_closed: !!list.closed, complete: !!list.complete,
+      gave_up: list.gaveUp || 0, list_error: list.error || null, ...inv, zeroed,
+    } });
     process.exit(0);
   } catch (e) {
     send({ type: 'error', error: String(e.message || e) });
