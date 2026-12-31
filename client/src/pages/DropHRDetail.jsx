@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api';
+import CopyButton from '../components/CopyButton.jsx';
 
 // DropHR 产品详情：图片、价格（含运费和加价的最终价）、库存、卖点、描述、参数、尺寸 / 重量 / 包装
 export default function DropHRDetail() {
   const { sku } = useParams();
   const navigate = useNavigate();
+  const listBase = `${useLocation().pathname.startsWith('/admin') ? '/admin' : ''}/catalog/drophr`;
   const [item, setItem] = useState(null);
   const [error, setError] = useState('');
   const [active, setActive] = useState(0);
@@ -49,6 +51,17 @@ export default function DropHRDetail() {
             <span className="px-2 py-1 rounded-full bg-amber-50 text-amber-700">US 美国 · DropHR</span>
             {item.barcode && <span className="px-2 py-1 rounded-full bg-gray-100 text-gray-600 font-mono">UPC {item.barcode}</span>}
           </div>
+          {item.category_path && (
+            <div className="text-sm text-gray-500">
+              所属类目：
+              <Link to={`${listBase}?cat=${item.category_id}`} className="text-brand hover:underline">{item.category_path_zh || item.category_path}</Link>
+              {/* 英文类目原文：可选中、一键复制（上架填类目用） */}
+              <div className="mt-1 flex items-start gap-1 text-xs text-gray-400">
+                <span className="select-text break-words">{item.category_path}</span>
+                <CopyButton text={item.category_path} title="复制英文类目" />
+              </div>
+            </div>
+          )}
           <h1 className="text-xl md:text-2xl font-bold break-words">{item.title || item.sku}</h1>
           <div className="grid grid-cols-2 gap-3 border-t pt-4">
             <div className="rounded-lg bg-brand-50 p-3">

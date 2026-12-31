@@ -32,7 +32,8 @@ function client() {
   const { token, base } = config();
   return axios.create({
     baseURL: `${base}/api`,
-    timeout: 30000,
+    // 产品列表一页 50 个带完整描述，HomeRoots 有时 30 秒还没返回
+    timeout: Number(process.env.HOMEROOTS_TIMEOUT_MS) || 90000,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
   });
 }
@@ -46,8 +47,11 @@ function apiError(e) {
     const detail = Object.entries(d.errors).map(([k, v]) => `${k}：${[].concat(v).join(' ')}`).join('；');
     if (detail) msg += `（${detail.slice(0, 300)}）`;
   }
-  const err = new Error(e.response ? `HomeRoots ${e.response.status}：${msg}` : `HomeRoots 连接失败：${msg}`);
+  const auth = e.response && [401, 403].includes(e.response.status) ? '（Token 无效或没有这个接口的权限）' : '';
+  const err = new Error(e.response ? `HomeRoots ${e.response.status}：${msg}${auth}` : `HomeRoots 连接失败：${msg}`);
   err.status = e.response?.status;
+  // 超时 / 断网（没有响应）、限速、服务器临时故障：等一会儿可以再试
+  err.retryable = !e.response || [408, 429, 500, 502, 503, 504].includes(e.response.status);
   return err;
 }
 const call = (fn) => fn(client()).then(r => r.data, (e) => { throw apiError(e); });
@@ -68,6 +72,18 @@ function leafCategories(tree) {
     kids.forEach(walk);
   };
   list(tree?.data ?? tree).forEach(walk);
+  return out;
+}
+// 分类树 → 全部分类 [{ id, name, parent, level, active }]（存表给产品页做分类导航）
+function flattenCategories(tree) {
+  const out = [];
+  const list = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
+  const walk = (node, parent, level) => {
+    if (!node || !Number.isInteger(Number(node.c_id))) return;
+    out.push({ id: Number(node.c_id), name: node.c_name || '', parent, level, active: String(node.c_is_active) === '0' ? 0 : 1 });
+    list(node.children).forEach(k => walk(k, Number(node.c_id), level + 1));
+  };
+  list(tree?.data ?? tree).forEach(n => walk(n, 0, 0));
   return out;
 }
 const inventoryInfo = (ocid) => call(c => c.get(`/v2/buyer/inventory/info/${encodeURIComponent(ocid)}`));
@@ -143,6 +159,6 @@ function mapOrderStatus(s) {
 
 module.exports = {
   COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting,
-  listProducts, STATUSES, categoryTree, leafCategories, inventoryInfo, createOrder, orderStatus, costOf,
+  listProducts, STATUSES, categoryTree, leafCategories, flattenCategories, inventoryInfo, createOrder, orderStatus, costOf,
   splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
 };

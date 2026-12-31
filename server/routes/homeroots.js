@@ -1,8 +1,9 @@
 // DropHR（HomeRoots）：产品展示（所有登录用户）+ 系统设置里的 API 配置 / 测试 / 同步（有「系统设置」权限的管理员）
 const express = require('express');
 const db = require('../db');
-const { authRequired, permRequired } = require('../middleware/auth');
+const { authRequired, permRequired, ownerRequired } = require('../middleware/auth');
 const hr = require('../homeroots');
+const CATEGORY_ZH = require('../homerootsCategoryZh');
 const jobs = require('../homerootsJobs');
 const { priceFactor, toPrice } = require('./catalog');
 
@@ -13,6 +14,49 @@ const parse = (s, fallback) => { try { return s ? JSON.parse(s) : fallback; } ca
 // 价格 = 进货价（当前价 + 运费）× (1+增值税%) × (1+美国加价%) × (1+用户加价%)，只返回最终价
 const priced = (p, factor) => { const c = hr.costOf(p); return c != null ? toPrice(c, factor) : null; };
 
+// 分类导航：HomeRoots 分类树（同步时存表）+ 每个分类的产品数（含下级，往上逐级加）；只返回有产品的分类
+const Q_CATS = db.prepare('SELECT c_id AS id, name, parent FROM homeroots_categories WHERE active = 1');
+const Q_CAT_COUNTS = db.prepare(`SELECT category_id AS id, COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock
+  FROM homeroots_products WHERE category_id IS NOT NULL GROUP BY category_id`);
+const Q_ALL_COUNT = db.prepare('SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products');
+// 分类中文名：BOSS 手工改的优先，其次内置译名；都没有返回 null（页面显示英文）
+const Q_ZH = db.prepare('SELECT c_id, zh FROM homeroots_category_zh');
+const zhMap = () => new Map(Q_ZH.all().map(r => [r.c_id, r.zh]));
+const zhOf = (id, overrides) => overrides.get(id) || CATEGORY_ZH[id] || null;
+
+router.get('/categories', (req, res) => {
+  const overrides = zhMap();
+  const byId = new Map(Q_CATS.all().map(c => [c.id, { ...c, zh: zhOf(c.id, overrides), total: 0, in_stock: 0 }]));
+  for (const r of Q_CAT_COUNTS.all()) {
+    for (let n = byId.get(r.id), depth = 0; n && depth < 10; n = byId.get(n.parent), depth++) {
+      n.total += r.total;
+      n.in_stock += r.in_stock;
+    }
+  }
+  res.json({ ...Q_ALL_COUNT.get(), categories: [...byId.values()].filter(c => c.total > 0) });
+});
+
+// 某个分类及其全部下级的 c_id（产品挂在最底层分类上）
+function categoryWithChildren(id) {
+  const kids = new Map();
+  for (const c of Q_CATS.all()) { if (!kids.has(c.parent)) kids.set(c.parent, []); kids.get(c.parent).push(c.id); }
+  const out = [id];
+  for (let i = 0; i < out.length && out.length < 2000; i++) out.push(...(kids.get(out[i]) || []));
+  return out;
+}
+
+// 分类路径：英文「Bed & Bath > Mattresses」+ 中文「卧室与卫浴 > 床垫」（没译名的那级用英文）
+function categoryPath(id) {
+  const byId = new Map(Q_CATS.all().map(c => [c.id, c]));
+  const overrides = zhMap();
+  const en = [], zh = [];
+  for (let n = byId.get(id), depth = 0; n && depth < 10; n = byId.get(n.parent), depth++) {
+    en.unshift(n.name);
+    zh.unshift(zhOf(n.id, overrides) || n.name);
+  }
+  return en.length ? { en: en.join(' > '), zh: zh.join(' > ') } : null;
+}
+
 router.get('/products', (req, res) => {
   const q = String(req.query.q || '').trim();
   const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 60);
@@ -20,6 +64,12 @@ router.get('/products', (req, res) => {
   const conds = [];
   const args = [];
   if (req.query.in_stock === '1') conds.push('stock > 0');
+  const cat = Number(req.query.category);
+  if (Number.isInteger(cat) && cat > 0) {
+    const ids = categoryWithChildren(cat);
+    conds.push(`category_id IN (${ids.map(() => '?').join(',')})`);
+    args.push(...ids);
+  }
   if (q) { conds.push('(sku LIKE ? OR title LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) AS c FROM homeroots_products ${where}`).get(...args).c;
@@ -41,7 +91,21 @@ router.get('/products/:sku', (req, res) => {
     bullets: parse(p.bullets, []), images: parse(p.images, []), attributes: parse(p.attributes, []), specs: parse(p.specs, {}),
     stock: p.stock, eta: p.stock > 0 ? null : p.eta, leadtime: p.leadtime, inventory_at: p.inventory_at,
     price: priced(p, priceFactor(hr.COUNTRY, req.user.id)),
+    category_id: p.category_id, ...(() => {
+      const path = p.category_id ? categoryPath(p.category_id) : null;
+      return { category_path: path?.en || null, category_path_zh: path?.zh || null };
+    })(),
   });
+});
+
+// BOSS 改某个分类的中文名（留空 = 恢复内置译名），同 DropLJ 产品页的 ✎
+router.put('/admin/category-zh/:id', ownerRequired, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: '分类不对' });
+  const zh = String(req.body?.zh || '').trim().slice(0, 50);
+  if (zh) db.prepare('INSERT INTO homeroots_category_zh (c_id, zh) VALUES (?, ?) ON CONFLICT(c_id) DO UPDATE SET zh = excluded.zh').run(id, zh);
+  else db.prepare('DELETE FROM homeroots_category_zh WHERE c_id = ?').run(id);
+  res.json({ ok: true, zh: zh || CATEGORY_ZH[id] || null });
 });
 
 // ---------- 系统设置：API 配置（Token 只写不读，只返回是否已配置和末 4 位）----------

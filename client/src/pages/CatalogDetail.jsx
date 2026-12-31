@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api';
 import { currencySymbol } from './Catalog.jsx';
+import CopyButton from '../components/CopyButton.jsx';
 
 // 商品详情：图片（总表 Image 1-9）、标题、分类、采购价、库存、详情描述、属性。
 // 有父子变体（同一 F-SKU）时显示颜色 / 尺寸 / 全部款式，点哪个子体就换成它的图片和资料
@@ -72,6 +73,11 @@ export default function CatalogDetail() {
                     title={item.category_label?.split(' > ')[i] || seg}>{item.category_zh?.[i] || item.category_label?.split(' > ')[i] || seg}</Link>
                 </span>
               ))}
+              {/* 英文类目原文：可选中、一键复制（上架填类目用） */}
+              <div className="mt-1 flex items-start gap-1 text-xs text-gray-400">
+                <span className="select-text break-words">{item.category_label || item.category_path}</span>
+                <CopyButton text={item.category_label || item.category_path} title="复制英文类目" />
+              </div>
             </div>
           )}
           <div className="grid grid-cols-2 gap-3 border-t pt-4">

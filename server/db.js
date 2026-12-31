@@ -503,6 +503,21 @@ db.exec(`CREATE TABLE IF NOT EXISTS homeroots_products (
   inventory_at TEXT
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_products(inventory_at)');
+// 产品所在的 HomeRoots 分类（同步列表时按分类翻页得到，最底层分类的 c_id）+ 分类树（每次同步整表替换）
+(function ensureHomerootsCategories() {
+  const cols = new Set(db.prepare('PRAGMA table_info(homeroots_products)').all().map(c => c.name));
+  if (!cols.has('category_id')) db.exec('ALTER TABLE homeroots_products ADD COLUMN category_id INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_category ON homeroots_products(category_id)');
+  db.exec(`CREATE TABLE IF NOT EXISTS homeroots_categories (
+    c_id INTEGER PRIMARY KEY,
+    name TEXT,
+    parent INTEGER,
+    level INTEGER,
+    active INTEGER
+  )`);
+  // BOSS 手工改的分类中文名（优先于 homerootsCategoryZh.js 里的译名）
+  db.exec('CREATE TABLE IF NOT EXISTS homeroots_category_zh (c_id INTEGER PRIMARY KEY, zh TEXT NOT NULL)');
+})();
 
 // 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。
 // 确认采购时按它决定推送到哪个供应商；DropHR 订单的供应商单号存在 dropxl_order_id（HomeRoots 发票号）。

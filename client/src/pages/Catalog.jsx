@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api';
 import BestsellerPanel, { ViewTabs } from '../components/BestsellerPanel.jsx';
+import CopyButton from '../components/CopyButton.jsx';
 
 // 产品展示：按国家浏览可售商品（名称 / 分类 / 主图 / 库存 / 采购价）。
 // 价格为后端算好的采购价（已含加价），页面不涉及 B2B 原价。
@@ -426,6 +427,7 @@ function CatNode({ node, depth, selected, expanded, onToggle, onPick, onEditZh }
         arrow={hasChildren ? (open ? '▾' : '▸') : null}
         onArrow={() => onToggle(node.path)}
         onEdit={onEditZh && node.path ? () => onEditZh(node) : null}
+        copyText={node.label || null}
         onClick={() => { onPick(node.path); if (hasChildren && !open) onToggle(node.path); }} />
       {open && node.children.map(c => (
         <CatNode key={c.path} node={c} depth={depth + 1} selected={selected} expanded={expanded} onToggle={onToggle} onPick={onPick} onEditZh={onEditZh} />
@@ -434,7 +436,7 @@ function CatNode({ node, depth, selected, expanded, onToggle, onPick, onEditZh }
   );
 }
 
-function CatItem({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null }) {
+function CatItem({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null, copyText = null }) {
   return (
     <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-brand-50 text-brand font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
       style={{ paddingLeft: 4 + depth * 14 }}>
@@ -448,6 +450,7 @@ function CatItem({ label, sub = null, count, active, onClick, depth = 0, arrow =
         </span>
         <span className="text-xs bg-gray-100 rounded-full px-2 shrink-0">{count}</span>
       </button>
+      {copyText && <CopyButton text={copyText} title="复制英文类目名" className="opacity-0 group-hover:opacity-100 focus:opacity-100" />}
       {onEdit && (
         <button type="button" onClick={onEdit} title="设置中文名"
           className="w-5 shrink-0 text-xs text-gray-300 hover:text-blue-600 opacity-0 group-hover:opacity-100">✎</button>

@@ -28,7 +28,7 @@ function startSync(startedBy = 'scheduler') {
     const child = fork(path.join(__dirname, 'workers', 'homerootsSync.js'));
     let result = null;
     child.on('message', (m) => {
-      if (m.type === 'progress') Object.assign(job, { phase: m.phase, done: m.done, total: m.total });
+      if (m.type === 'progress') Object.assign(job, { phase: m.phase, done: m.done, total: m.total, combo: m.combo ?? null, combos: m.combos ?? null });
       else if (m.type === 'done') result = { ok: true, ...m.result };
       else if (m.type === 'error') result = { ok: false, error: m.error };
     });

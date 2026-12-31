@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api';
 import BestsellerPanel, { ViewTabs } from '../components/BestsellerPanel.jsx';
+import CopyButton from '../components/CopyButton.jsx';
 
 // DropHR（HomeRoots，只有美国）：产品由系统设置里配置的 API 自动同步；价格为算好的最终价（含运费和加价）
 const PAGE_SIZE = 24;
@@ -21,21 +22,39 @@ export default function DropHR() {
     setSp(next, { replace: true });
   };
   const base = `${useLocation().pathname.startsWith('/admin') ? '/admin' : ''}/catalog/drophr`;
+  const category = Number(sp.get('cat')) || null;
   const [q, setQ] = useState(query);
   const [data, setData] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [cats, setCats] = useState({ total: 0, categories: [] });
+  const loadCats = () => api.get('/homeroots/categories').then(r => setCats(r.data)).catch(() => {});
+  useEffect(() => { loadCats(); }, []);
+  const tree = useMemo(() => buildTree(cats.categories), [cats]);
+  // 仅 BOSS：改分类中文名（留空恢复内置译名），同 DropLJ
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => { api.get('/auth/me').then(r => setIsOwner(!!r.data?.is_owner)).catch(() => {}); }, []);
+  const editZh = async (node) => {
+    const v = prompt(`「${node.name}」的中文名（留空恢复默认译名）：`, node.zh || '');
+    if (v === null) return;
+    try {
+      await api.put(`/homeroots/admin/category-zh/${node.id}`, { zh: v.trim() });
+      loadCats();
+    } catch (e) {
+      alert(e.response?.data?.error || '保存失败');
+    }
+  };
 
   useEffect(() => {
     if (bestView) return;
     setLoading(true);
     setError('');
-    const params = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(query ? { q: query } : {}), ...(inStock ? { in_stock: '1' } : {}) };
+    const params = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(query ? { q: query } : {}), ...(inStock ? { in_stock: '1' } : {}), ...(category ? { category } : {}) };
     api.get('/homeroots/products', { params })
       .then(r => setData(r.data))
       .catch(e => { setData({ rows: [], total: 0 }); setError(e.response?.data?.error || '加载失败，请稍后重试'); })
       .finally(() => setLoading(false));
-  }, [query, inStock, page, bestView]);
+  }, [query, inStock, page, bestView, category]);
 
   const header = (
     <div className="flex items-center gap-3 flex-wrap">
@@ -68,12 +87,18 @@ export default function DropHR() {
       </div>
       <div className="text-xs text-gray-500">美国站 · 共 {data.total} 个产品 · 下单时 SKU 填 HR 开头的编号（如 HR477934），只能发美国订单</div>
 
+      <div className="flex flex-col md:flex-row gap-4 items-start">
+      {tree.roots.length > 0 && (
+        <CategoryNav tree={tree} total={cats.total} selected={category} onPick={(id) => update({ cat: id, page: 0 })}
+          onEditZh={isOwner ? editZh : null} />
+      )}
+      <div className="flex-1 min-w-0 w-full space-y-3">
       {error && <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3">{error}</div>}
       {loading ? (
         <div className="text-center text-gray-400 py-10">加载中…</div>
       ) : data.rows.length === 0 ? (
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
-          {query || inStock ? '没有符合条件的产品' : '还没有 DropHR 产品：请管理员在「系统设置 → DropHR（HomeRoots）API」填好 Token 后同步'}
+          {query || inStock || category ? '没有符合条件的产品' : '还没有 DropHR 产品：请管理员在「系统设置 → DropHR（HomeRoots）API」填好 Token 后同步'}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -103,6 +128,95 @@ export default function DropHR() {
           <span>{page + 1} / {pages}</span>
           <button className="btn btn-ghost border py-1" disabled={page + 1 >= pages} onClick={() => goPage(page + 1)}>下一页</button>
         </div>
+      )}
+      </div>
+      </div>
+    </div>
+  );
+}
+
+// 分类列表 → 树（按产品数从多到少排）
+function buildTree(list) {
+  const byId = new Map(list.map(c => [c.id, { ...c, children: [] }]));
+  const roots = [];
+  for (const n of byId.values()) (byId.get(n.parent)?.children || roots).push(n);
+  const sort = (arr) => { arr.sort((a, b) => b.total - a.total); arr.forEach(n => sort(n.children)); };
+  sort(roots);
+  return { roots, byId };
+}
+
+// 分类导航：电脑端侧栏树，手机端下拉
+function CategoryNav({ tree, total, selected, onPick, onEditZh }) {
+  const [open, setOpen] = useState(() => new Set());
+  // 选中某个分类时展开它的全部上级
+  useEffect(() => {
+    if (!selected) return;
+    setOpen(prev => {
+      const next = new Set(prev);
+      for (let n = tree.byId.get(selected), d = 0; n && d < 10; n = tree.byId.get(n.parent), d++) next.add(n.id);
+      return next;
+    });
+  }, [selected, tree]);
+  const toggle = (id) => setOpen(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  const flat = [];
+  const walk = (n, depth) => { flat.push({ n, depth }); n.children.forEach(k => walk(k, depth + 1)); };
+  tree.roots.forEach(r => walk(r, 0));
+  return (
+    <>
+      <div className="md:hidden w-full">
+        <select className="field w-full" value={selected || ''} onChange={e => onPick(Number(e.target.value) || null)} aria-label="产品类目">
+          <option value="">全部产品 ({total})</option>
+          {flat.map(({ n, depth }) => (
+            <option key={n.id} value={n.id}>{'\u00A0\u00A0'.repeat(depth)}{depth ? '└ ' : ''}{n.zh || n.name} ({n.total})</option>
+          ))}
+        </select>
+      </div>
+      <aside className="hidden md:block w-64 shrink-0 bg-white rounded-xl shadow">
+        <div className="px-4 py-3 border-b font-medium">☰ 产品类目</div>
+        <div className="p-2 space-y-0.5 max-h-[75vh] overflow-y-auto">
+          <CatRow label="全部产品" count={total} depth={0} active={!selected} onClick={() => onPick(null)} />
+          {tree.roots.map(n => <CatNode key={n.id} node={n} depth={0} selected={selected} open={open} onToggle={toggle} onPick={onPick} onEditZh={onEditZh} />)}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function CatNode({ node, depth, selected, open, onToggle, onPick, onEditZh }) {
+  const isOpen = open.has(node.id);
+  const hasKids = node.children.length > 0;
+  return (
+    <>
+      {/* 有中文名时中文为主、英文小字在下（同 DropLJ） */}
+      <CatRow label={node.zh || node.name} sub={node.zh ? node.name : null} count={node.total} depth={depth} active={selected === node.id}
+        arrow={hasKids ? (isOpen ? '▾' : '▸') : null} onArrow={() => onToggle(node.id)}
+        onEdit={onEditZh ? () => onEditZh(node) : null} copyText={node.name}
+        onClick={() => { onPick(node.id); if (hasKids && !isOpen) onToggle(node.id); }} />
+      {isOpen && node.children.map(k => (
+        <CatNode key={k.id} node={k} depth={depth + 1} selected={selected} open={open} onToggle={onToggle} onPick={onPick} onEditZh={onEditZh} />
+      ))}
+    </>
+  );
+}
+
+function CatRow({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null, copyText = null }) {
+  return (
+    <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-brand-50 text-brand font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
+      style={{ paddingLeft: 4 + depth * 14 }}>
+      <button type="button" onClick={onArrow} disabled={!arrow} aria-label={arrow ? '展开 / 收起' : undefined}
+        className="w-5 h-7 shrink-0 text-gray-400 hover:text-gray-700 disabled:cursor-default">{arrow}</button>
+      <button type="button" onClick={onClick} title={sub ? `${label}（${sub}）` : label}
+        className="flex-1 min-w-0 flex items-center justify-between gap-2 py-2 pr-2 text-left">
+        <span className="min-w-0">
+          <span className="block truncate">{label}</span>
+          {sub && <span className="block truncate text-[11px] leading-tight text-gray-400 font-normal">{sub}</span>}
+        </span>
+        <span className="text-xs bg-gray-100 rounded-full px-2 shrink-0">{count}</span>
+      </button>
+      {copyText && <CopyButton text={copyText} title="复制英文类目名" className="opacity-0 group-hover:opacity-100 focus:opacity-100" />}
+      {onEdit && (
+        <button type="button" onClick={onEdit} title="设置中文名" aria-label="设置中文名"
+          className="w-5 shrink-0 text-xs text-gray-300 hover:text-brand opacity-0 group-hover:opacity-100 focus:opacity-100">✎</button>
       )}
     </div>
   );
