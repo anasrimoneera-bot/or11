@@ -112,15 +112,55 @@ router.post('/selections', authRequired, (req, res) => {
     }
   }
   if (!set.size) return res.status(400).json({ error: '没有选中任何可售 SKU' });
+  res.json(saveSelection(owner, req.user.id, country, req.body?.name, [...set]));
+});
 
+function saveSelection(owner, createdBy, country, rawName, skus) {
   let code;
   do { code = randCode(10); } while (Q_PICK.get(code));
-  const name = String(req.body?.name || '').trim().slice(0, 60) || null;
-  const skus = [...set];
+  const name = String(rawName || '').trim().slice(0, 60) || null;
   db.prepare(`INSERT INTO shelf_selections (user_id, created_by, country, pick_code, name, skus, sku_count, status, created_at, updated_at, expires_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
-    .run(owner, req.user.id, country, code, name, JSON.stringify(skus), skus.length, now(), now(), expiry());
-  res.json({ pick_code: fmtCode(code), sku_count: skus.length, country, expires_at: expiry() });
+    .run(owner, createdBy, country, code, name, JSON.stringify(skus), skus.length, now(), now(), expiry());
+  return { pick_code: fmtCode(code), sku_count: skus.length, country, expires_at: expiry() };
+}
+
+// 爆款分析 → 给所选店铺各生成一个选品码：每个店铺只放这些爆款里该店铺还没上架的。
+// skus = 勾选的爆款；all = 当前天数排名里的全部爆款。DropHR 暂不接入 AI 工具，不能生成。
+router.post('/bestseller-selections', authRequired, (req, res) => {
+  const catalog = require('./catalog');
+  const source = req.body?.source === 'drophw' ? 'drophw' : req.body?.source === 'droplj' ? 'droplj' : null;
+  if (!source) return res.status(400).json({ error: '这个来源暂不能生成选品码' });
+  const country = resolveCountry(req.body?.country);
+  if (!PICK_COUNTRIES.includes(country)) return res.status(400).json({ error: `选品码只支持 ${PICK_COUNTRIES.join(' / ')}` });
+  const days = catalog.BEST_WINDOWS.includes(Number(req.body?.days)) ? Number(req.body.days) : 7;
+  const stores = [...new Set((Array.isArray(req.body?.stores) ? req.body.stores : []).map(s => String(s).trim()).filter(Boolean))].slice(0, 20);
+  if (!stores.length) return res.status(400).json({ error: '请选择要生成选品码的店铺' });
+
+  // 只收排名里的 SKU（DropLJ 排名本来就只含可售范围；DropHW 另外要有主图，同产品页随机选品）
+  const ranked = catalog.rankedFor(source, country, days).map(r => r.code);
+  const wanted = req.body?.all === true ? null : new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map(s => String(s).trim()));
+  let candidates = wanted ? ranked.filter(c => wanted.has(c)) : ranked;
+  if (source === 'drophw' && candidates.length) {
+    const withImg = new Set();
+    for (let i = 0; i < candidates.length; i += 500) {
+      const chunk = candidates.slice(i, i + 500);
+      db.prepare(`SELECT sku FROM solidwood_images WHERE sku IN (${chunk.map(() => '?').join(',')})`).all(...chunk).forEach(r => withImg.add(r.sku));
+    }
+    candidates = candidates.filter(c => withImg.has(c));
+  }
+  if (!candidates.length) return res.status(400).json({ error: '没有选中可上架的爆款' });
+
+  const owner = shelfOwner(req.user).id;
+  const listed = catalog.listedIn(owner, country, stores, candidates);
+  const base = String(req.body?.name || '').trim().slice(0, 40) || `爆款 近${days}天`;
+  const results = stores.map((store) => {
+    const skus = candidates.filter(c => !listed.get(store).has(c));
+    if (!skus.length) return { store, skipped: '选中的爆款这个店铺都已上架' };
+    if (skus.length > MAX_SKUS) return { store, skipped: `超过 ${MAX_SKUS} 个 SKU，请少选一些` };
+    return { store, ...saveSelection(owner, req.user.id, country, `${base} · ${store}`, skus) };
+  });
+  res.json({ results });
 });
 
 // 我的选品码（最近 50 个）

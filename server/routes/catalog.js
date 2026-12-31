@@ -335,6 +335,37 @@ function dropRanking(source, country) {
   return rows;
 }
 
+// 按所选天数排好的爆款（这段时间减少量为 0 的去掉）
+function rankedFor(source, country, days) {
+  const col = `d${days}`;
+  return dropRanking(source, country)
+    .filter(r => r[col] > 0)
+    .sort((a, b) => b[col] - a[col] || b.d15 - a.d15 || a.code.localeCompare(b.code));
+}
+
+// 这些 SKU 在各店铺里哪些已上架：Map(店铺 → Set(已上架的 SKU))。逐店铺按 (用户, 店铺, 国家, SKU) 主键查；
+// 整个排名的结果按 店铺上架数据的更新时间 + 排名 缓存（「只看未上架」翻页时不重查）
+const listedCache = new Map();
+const Q_LISTED_META = db.prepare('SELECT updated_at FROM store_listed_meta WHERE user_id = ? AND shop = ? AND country = ?');
+function listedIn(owner, country, shops, codes, cacheKey = null) {
+  const out = new Map();
+  for (const shop of shops) {
+    const key = cacheKey && `${owner}|${shop}|${country}|${Q_LISTED_META.get(owner, shop, country)?.updated_at}|${cacheKey}`;
+    if (key && listedCache.has(key)) { out.set(shop, listedCache.get(key)); continue; }
+    const set = new Set();
+    for (let i = 0; i < codes.length; i += 500) {
+      const chunk = codes.slice(i, i + 500);
+      db.prepare(`SELECT code FROM store_listed_skus WHERE user_id = ? AND shop = ? AND country = ? AND code IN (${chunk.map(() => '?').join(',')})`)
+        .all(owner, shop, country, ...chunk).forEach(r => set.add(r.code));
+    }
+    if (key) { if (listedCache.size > 100) listedCache.clear(); listedCache.set(key, set); }
+    out.set(shop, set);
+  }
+  return out;
+}
+const parseShops = (v) => [...new Set(String(v || '').split(',').map(s => s.trim()).filter(Boolean))].slice(0, 20);
+
+// stores = 逗号分隔的店铺名：每行带上在这些店铺是否已上架；unlisted=1 只留在其中至少一个店铺没上架的
 router.get('/bestsellers', (req, res) => {
   const source = BEST_SOURCES[req.query.source] ? req.query.source : 'droplj';
   const src = BEST_SOURCES[source];
@@ -343,11 +374,15 @@ router.get('/bestsellers', (req, res) => {
   const days = BEST_WINDOWS.includes(Number(req.query.days)) ? Number(req.query.days) : 7;
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const col = `d${days}`;
-  const ranked = dropRanking(source, country)
-    .filter(r => r[col] > 0)
-    .sort((a, b) => b[col] - a[col] || b.d15 - a.d15 || a.code.localeCompare(b.code));
+  const shops = parseShops(req.query.stores);
+  const owner = shelfOwner(req.user).id;
+  let ranked = rankedFor(source, country, days);
+  if (shops.length && req.query.unlisted === '1') {
+    const listed = listedIn(owner, country, shops, ranked.map(r => r.code), `${source}|${days}|${src.lastChange(country)}|${dayCut(1)}`);
+    ranked = ranked.filter(r => shops.some(s => !listed.get(s).has(r.code)));
+  }
   const page = ranked.slice(offset, offset + limit);
+  const pageListed = shops.length && page.length ? listedIn(owner, country, shops, page.map(r => r.code)) : null;
 
   const info = new Map(page.length ? src.info(country, page.map(r => r.code)).map(r => [r.code, r]) : []);
   const factor = priceFactor(country, req.user.id);
@@ -368,6 +403,7 @@ router.get('/bestsellers', (req, res) => {
         stock: p.stock ?? null,
         price: p.b2b_price != null ? toPrice(p.b2b_price, factor) : null,
         ...Object.fromEntries(BEST_WINDOWS.map(n => [`d${n}`, r[`d${n}`]])),
+        ...(pageListed ? { listed: Object.fromEntries(shops.map(s => [s, pageListed.get(s).has(r.code)])) } : {}),
       };
     }),
   });
@@ -375,5 +411,8 @@ router.get('/bestsellers', (req, res) => {
 
 module.exports = router;
 module.exports.resolveCountry = resolveCountry;
+module.exports.BEST_WINDOWS = BEST_WINDOWS;
+module.exports.rankedFor = rankedFor;
+module.exports.listedIn = listedIn;
 module.exports.priceFactor = priceFactor;
 module.exports.toPrice = toPrice;
