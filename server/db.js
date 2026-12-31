@@ -520,7 +520,7 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
 })();
 
 // 外观专利检测（月亮树以图检索）：每个商品留最近一次检测。status = pending（月亮树分析中）/ done / failed；
-// results = 最相似的专利（JSON），countries = 检索的月亮树国家代码
+// total = 月亮树返回的总数，saved = 存进 patent_check_hits 的个数（rank 1 = 最相近），countries = 检索的月亮树国家代码
 db.exec(`CREATE TABLE IF NOT EXISTS patent_checks (
   source TEXT NOT NULL,
   country TEXT NOT NULL,
@@ -531,13 +531,21 @@ db.exec(`CREATE TABLE IF NOT EXISTS patent_checks (
   status TEXT NOT NULL,
   total INTEGER,
   top_score REAL,
-  results TEXT,
+  saved INTEGER,
   error TEXT,
   created_by INTEGER,
   created_at TEXT,
   polled_at TEXT,
   updated_at TEXT,
   PRIMARY KEY (source, country, code)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS patent_check_hits (
+  source TEXT NOT NULL,
+  country TEXT NOT NULL,
+  code TEXT NOT NULL,
+  rank INTEGER NOT NULL,
+  hit TEXT NOT NULL,
+  PRIMARY KEY (source, country, code, rank)
 )`);
 
 // 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。

@@ -19,18 +19,34 @@ const now = () => new Date().toISOString();
 const Q_GET = db.prepare(`SELECT c.*, COALESCE(u.display_name, u.username) AS created_by_name
   FROM patent_checks c LEFT JOIN users u ON u.id = c.created_by WHERE c.source = ? AND c.country = ? AND c.code = ?`);
 const Q_COUNT = db.prepare("SELECT COUNT(*) AS total, IFNULL(SUM(status = 'done'), 0) AS done FROM patent_checks");
+const HITS_PAGE = 20;
+const Q_HITS = db.prepare('SELECT hit FROM patent_check_hits WHERE source = ? AND country = ? AND code = ? AND rank > ? ORDER BY rank LIMIT ?');
+const hitsOf = (row, offset, limit) => Q_HITS.all(row.source, row.country, row.code, offset, limit).map(r => JSON.parse(r.hit));
+const Q_CLEAR_HITS = db.prepare('DELETE FROM patent_check_hits WHERE source = ? AND country = ? AND code = ?');
+const Q_ADD_HIT = db.prepare('INSERT INTO patent_check_hits (source, country, code, rank, hit) VALUES (?, ?, ?, ?, ?)');
 
+// results = 最相近的前 HITS_PAGE 个；其余用 /check/hits 翻页
 function view(row, isAdmin) {
   if (!row) return null;
-  let results = [];
-  try { results = row.results ? JSON.parse(row.results) : []; } catch { results = []; }
   return {
     status: row.status, countries: row.countries, image_url: row.image_url,
-    total: row.total, top_score: row.top_score, results, error: row.error,
+    total: row.total, top_score: row.top_score, saved: row.saved || 0,
+    results: row.status === 'done' ? hitsOf(row, 0, HITS_PAGE) : [], error: row.error,
     created_at: row.created_at, updated_at: row.updated_at,
     ...(isAdmin ? { created_by_name: row.created_by_name } : {}),
   };
 }
+
+// 结果写库：期间重新检测过（patent_id 变了）就不写
+const saveDone = db.transaction((row, r) => {
+  const cur = db.prepare('SELECT patent_id FROM patent_checks WHERE source = ? AND country = ? AND code = ?').get(row.source, row.country, row.code);
+  if (cur?.patent_id !== row.patent_id) return;
+  Q_CLEAR_HITS.run(row.source, row.country, row.code);
+  r.rows.forEach((h, i) => Q_ADD_HIT.run(row.source, row.country, row.code, i + 1, JSON.stringify(h)));
+  db.prepare(`UPDATE patent_checks SET status = 'done', total = ?, top_score = ?, saved = ?, error = NULL, updated_at = ?
+              WHERE source = ? AND country = ? AND code = ?`)
+    .run(r.total, r.rows[0]?.score ?? null, r.rows.length, now(), row.source, row.country, row.code);
+});
 
 // 分析中的任务：最多每 POLL_GAP_MS 查一次月亮树。只更新还是同一个任务的行（期间重新检测过就不覆盖）
 const polling = new Set();
@@ -47,8 +63,7 @@ async function poll(row) {
       db.prepare(`UPDATE patent_checks SET error = NULL ${where}`).run(...ids);
       return;
     }
-    db.prepare(`UPDATE patent_checks SET status = 'done', total = ?, top_score = ?, results = ?, error = NULL, updated_at = ? ${where}`)
-      .run(r.total, r.rows[0]?.score ?? null, JSON.stringify(r.rows), now(), ...ids);
+    saveDone.immediate(row, r);
   } catch (e) {
     // 网络 / 限速 / Key 问题：任务还在，记下原因下次再查；月亮树说分析失败才算失败
     if (e.transient) db.prepare(`UPDATE patent_checks SET error = ? ${where}`).run(e.message, ...ids);
@@ -73,6 +88,18 @@ router.get('/check', async (req, res) => {
     configured: moon.hasApi(),
     countries: moon.COUNTRY_CODES[country] || null,
   });
+});
+
+// 翻页看全部结果（按相似度排名，offset 从 0 开始）
+router.get('/check/hits', (req, res) => {
+  const country = resolveCountry(req.query.country);
+  const code = String(req.query.code || '').trim();
+  if (!country || !code) return res.status(400).json({ error: '参数错误' });
+  const row = Q_GET.get(SOURCE, country, code);
+  const offset = Math.max(Math.floor(Number(req.query.offset) || 0), 0);
+  const limit = Math.min(Math.max(Math.floor(Number(req.query.limit) || HITS_PAGE), 1), 100);
+  if (row?.status !== 'done') return res.json({ offset, saved: 0, rows: [] });
+  res.json({ offset, saved: row.saved || 0, rows: hitsOf(row, offset, limit) });
 });
 
 // 月亮树只收 jpg / png / webp / gif / bmp：按文件头判断，不信 Content-Type
@@ -101,6 +128,18 @@ async function downloadImage(url) {
   return { buffer, mime: type[0], ext: type[1] };
 }
 
+// 新任务替换这个商品之前的检测和结果
+const startCheck = db.transaction((country, code, imageUrl, countries, patentId, userId) => {
+  const t = now();
+  Q_CLEAR_HITS.run(SOURCE, country, code);
+  db.prepare(`INSERT INTO patent_checks (source, country, code, image_url, countries, patent_id, status, created_by, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+              ON CONFLICT(source, country, code) DO UPDATE SET image_url = excluded.image_url, countries = excluded.countries,
+                patent_id = excluded.patent_id, status = 'pending', total = NULL, top_score = NULL, saved = NULL, error = NULL,
+                created_by = excluded.created_by, created_at = excluded.created_at, polled_at = NULL, updated_at = excluded.updated_at`)
+    .run(SOURCE, country, code, imageUrl, countries, patentId, userId, t, t);
+});
+
 // 发起检测（扣月亮树 200 积分）：检测过的要带 force 才重新检测；正在提交 / 分析中的不重复提交
 const submitting = new Set();
 router.post('/check', adminRequired, async (req, res) => {
@@ -128,13 +167,7 @@ router.post('/check', adminRequired, async (req, res) => {
   try {
     const img = await downloadImage(imageUrl);
     const patentId = await moon.submit({ ...img, filename: `${code}.${img.ext}`, countries, name: `${code} ${item.title || item.name || ''}`.trim() });
-    const t = now();
-    db.prepare(`INSERT INTO patent_checks (source, country, code, image_url, countries, patent_id, status, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
-                ON CONFLICT(source, country, code) DO UPDATE SET image_url = excluded.image_url, countries = excluded.countries,
-                  patent_id = excluded.patent_id, status = 'pending', total = NULL, top_score = NULL, results = NULL, error = NULL,
-                  created_by = excluded.created_by, created_at = excluded.created_at, polled_at = NULL, updated_at = excluded.updated_at`)
-      .run(SOURCE, country, code, imageUrl, countries, patentId, req.user.id, t, t);
+    startCheck.immediate(country, code, imageUrl, countries, patentId, req.user.id);
     res.json({ check: view(Q_GET.get(SOURCE, country, code), true) });
   } catch (e) {
     res.status(e.status || 502).json({ error: e.message });

@@ -8,13 +8,12 @@ const siteLabel = (codes) => String(codes || '').split(',').filter(Boolean).map(
 const pct = (s) => (s == null ? '—' : `${Math.round(s * 100)}%`);
 const tone = (s) => (s >= 0.85 ? 'bg-red-50 text-red-700' : s >= 0.7 ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-600');
 const STALE_MS = 10 * 60 * 1000; // 与 server/routes/patent.js 一致：分析超过 10 分钟可以重新提交
-const SHOW = 5;
+const PAGE_SIZE = 20;            // 与 server/routes/patent.js 的 HITS_PAGE 一致（第一页随检测结果返回）
 
 export default function PatentCheck({ country, code }) {
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [all, setAll] = useState(false);
   const cur = useRef('');
   cur.current = `${country}|${code}`;
   const load = () => {
@@ -23,7 +22,7 @@ export default function PatentCheck({ country, code }) {
       .then(r => { if (cur.current === k) setInfo(r.data); })
       .catch(() => { if (cur.current === k) setInfo(null); });
   };
-  useEffect(() => { setInfo(null); setErr(''); setAll(false); load(); /* eslint-disable-next-line */ }, [country, code]);
+  useEffect(() => { setInfo(null); setErr(''); load(); /* eslint-disable-next-line */ }, [country, code]);
   // 月亮树分析中：每 5 秒查一次
   useEffect(() => {
     if (info?.check?.status !== 'pending') return;
@@ -44,7 +43,6 @@ export default function PatentCheck({ country, code }) {
     setBusy(true); setErr('');
     try {
       const { data } = await api.post('/patent/check', { country, code, ...(c?.status === 'done' ? { force: true } : {}) });
-      setAll(false);
       setInfo(i => ({ ...i, check: data.check }));
     } catch (e) {
       setErr(e.response?.data?.error || '检测失败');
@@ -74,7 +72,7 @@ export default function PatentCheck({ country, code }) {
         </div>
       )}
       {c?.status === 'failed' && <div className="text-sm text-red-600">检测失败：{c.error}</div>}
-      {c?.status === 'done' && <Results c={c} all={all} onAll={() => setAll(true)} />}
+      {c?.status === 'done' && <Results key={c.created_at} c={c} country={country} code={code} />}
       {err && <div className="text-sm text-red-600">{err}</div>}
       {c && (
         <div className="text-xs text-gray-400 flex items-center gap-2 flex-wrap border-t pt-2">
@@ -87,19 +85,36 @@ export default function PatentCheck({ country, code }) {
   );
 }
 
-// 最相近的专利（服务端已按相似度从高到低排好），默认显示前 SHOW 个
-function Results({ c, all, onAll }) {
+// 全部结果按相似度从高到低分页（第一页随检测结果一起返回，后面的页向服务端取）
+function Results({ c, country, code }) {
+  const [page, setPage] = useState(0);
+  const [rows, setRows] = useState(c.results);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (page === 0) { setRows(c.results); setErr(''); return; }
+    let alive = true;
+    setLoading(true);
+    api.get('/patent/check/hits', { params: { country, code, offset: page * PAGE_SIZE, limit: PAGE_SIZE } })
+      .then(r => { if (alive) { setRows(r.data.rows); setErr(''); } })
+      .catch(e => { if (alive) setErr(e.response?.data?.error || '加载失败'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [page, c, country, code]);
+
   if (!c.results.length) return <div className="text-sm text-green-700">✓ 没有找到相近的外观专利</div>;
-  const rows = all ? c.results : c.results.slice(0, SHOW);
+  const pages = Math.max(1, Math.ceil(c.saved / PAGE_SIZE));
   return (
     <div className="space-y-2">
       <div className="text-sm text-gray-700">
         找到 <b>{c.total}</b> 个相近的外观专利，最高相似度 <span className={`px-1.5 py-0.5 rounded font-semibold ${tone(c.top_score)}`}>{pct(c.top_score)}</span>
-        {c.total > c.results.length && <span className="text-gray-400">（下面是最相近的 {c.results.length} 个）</span>}
+        {c.total > c.saved && <span className="text-gray-400">（保存了最相近的 {c.saved} 个）</span>}
       </div>
-      <div className="divide-y border rounded-lg">
+      {err && <div className="text-sm text-red-600">{err}</div>}
+      <div className={`divide-y border rounded-lg ${loading ? 'opacity-50' : ''}`}>
         {rows.map((p, i) => (
           <div key={`${p.doc_id}-${i}`} className="flex items-center gap-3 p-2">
+            <span className="w-8 shrink-0 text-center text-xs text-gray-400 tabular-nums">{page * PAGE_SIZE + i + 1}</span>
             <div className="w-14 h-14 shrink-0 rounded bg-gray-50 overflow-hidden flex items-center justify-center text-gray-300">
               {p.image ? <img src={p.image} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} /> : '—'}
             </div>
@@ -117,8 +132,12 @@ function Results({ c, all, onAll }) {
           </div>
         ))}
       </div>
-      {!all && c.results.length > SHOW && (
-        <button type="button" className="text-xs text-brand hover:underline" onClick={onAll}>展开全部 {c.results.length} 个</button>
+      {pages > 1 && (
+        <div className="flex items-center justify-center gap-2 text-sm">
+          <button type="button" className="btn btn-ghost py-1" disabled={page === 0 || loading} onClick={() => setPage(p => p - 1)}>上一页</button>
+          <span className="tabular-nums">{page + 1} / {pages}</span>
+          <button type="button" className="btn btn-ghost py-1" disabled={page + 1 >= pages || loading} onClick={() => setPage(p => p + 1)}>下一页</button>
+        </div>
       )}
     </div>
   );

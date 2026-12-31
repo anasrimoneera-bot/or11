@@ -5,6 +5,7 @@ const { getSetting, setSetting } = require('./settings');
 
 const DEFAULT_BASE = 'https://api.moonstatistics.com';
 const TIMEOUT_MS = Number(process.env.MOON_TIMEOUT_MS) || 60000;
+const MAX_HITS = Number(process.env.MOON_MAX_HITS) || 2000; // 一次检测最多保存多少个结果（4 页）
 
 // ERP 国家 → 月亮树检索国家。欧盟外观设计（EM）在每个成员国都有效，欧盟国家一起查；荷兰 / 波兰月亮树没有单独的库
 const COUNTRY_CODES = {
@@ -72,13 +73,28 @@ async function submit({ buffer, mime, filename, countries, name }) {
   return String(d.patent_id);
 }
 
-// 查结果：分析中返回 { pending: true }；完成返回最相似的 keep 个（按相似度从高到低）
-async function results(patentId, keep = 30) {
-  const d = await request({ method: 'post', url: '/api/v1/xp/submit_patent_search', data: { patent_id: patentId, pageNo: 1, pageSize: 100 } });
+const PAGE = 500; // 结果接口每页最多 500
+async function resultPage(patentId, pageNo) {
+  const d = await request({ method: 'post', url: '/api/v1/xp/submit_patent_search', data: { patent_id: patentId, pageNo, pageSize: PAGE } });
   if (Number(d?.patent_status) === 0) return { pending: true };
   if (isFail(d)) throw apiError(null, d);
-  const rows = (Array.isArray(d.data) ? d.data : []).map(toHit).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-  return { pending: false, total: Number(d.totalCount) || rows.length, rows: rows.slice(0, keep) };
+  return { pending: false, total: Number(d.totalCount) || 0, rows: (Array.isArray(d.data) ? d.data : []).map(toHit) };
+}
+
+// 查结果：分析中返回 { pending: true }；完成后翻页取全部（最多 cap 个），按相似度从高到低
+async function results(patentId, cap = MAX_HITS) {
+  const first = await resultPage(patentId, 1);
+  if (first.pending) return first;
+  let rows = first.rows;
+  for (let p = 2; rows.length < Math.min(first.total, cap) && (p - 1) * PAGE < cap; p++) {
+    const r = await resultPage(patentId, p);
+    if (r.pending || !r.rows.length) break;
+    rows = rows.concat(r.rows);
+  }
+  const seen = new Set();
+  rows = rows.filter(h => !h.doc_id || (!seen.has(h.doc_id) && seen.add(h.doc_id)));
+  rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  return { pending: false, total: Math.max(first.total, rows.length), rows: rows.slice(0, cap) };
 }
 
 const absUrl = (u) => {
