@@ -27,8 +27,22 @@ export default function DropHR() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cats, setCats] = useState({ total: 0, categories: [] });
-  useEffect(() => { api.get('/homeroots/categories').then(r => setCats(r.data)).catch(() => {}); }, []);
+  const loadCats = () => api.get('/homeroots/categories').then(r => setCats(r.data)).catch(() => {});
+  useEffect(() => { loadCats(); }, []);
   const tree = useMemo(() => buildTree(cats.categories), [cats]);
+  // 仅 BOSS：改分类中文名（留空恢复内置译名），同 DropLJ
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => { api.get('/auth/me').then(r => setIsOwner(!!r.data?.is_owner)).catch(() => {}); }, []);
+  const editZh = async (node) => {
+    const v = prompt(`「${node.name}」的中文名（留空恢复默认译名）：`, node.zh || '');
+    if (v === null) return;
+    try {
+      await api.put(`/homeroots/admin/category-zh/${node.id}`, { zh: v.trim() });
+      loadCats();
+    } catch (e) {
+      alert(e.response?.data?.error || '保存失败');
+    }
+  };
 
   useEffect(() => {
     if (bestView) return;
@@ -74,7 +88,8 @@ export default function DropHR() {
 
       <div className="flex flex-col md:flex-row gap-4 items-start">
       {tree.roots.length > 0 && (
-        <CategoryNav tree={tree} total={cats.total} selected={category} onPick={(id) => update({ cat: id, page: 0 })} />
+        <CategoryNav tree={tree} total={cats.total} selected={category} onPick={(id) => update({ cat: id, page: 0 })}
+          onEditZh={isOwner ? editZh : null} />
       )}
       <div className="flex-1 min-w-0 w-full space-y-3">
       {error && <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3">{error}</div>}
@@ -130,7 +145,7 @@ function buildTree(list) {
 }
 
 // 分类导航：电脑端侧栏树，手机端下拉
-function CategoryNav({ tree, total, selected, onPick }) {
+function CategoryNav({ tree, total, selected, onPick, onEditZh }) {
   const [open, setOpen] = useState(() => new Set());
   // 选中某个分类时展开它的全部上级
   useEffect(() => {
@@ -151,7 +166,7 @@ function CategoryNav({ tree, total, selected, onPick }) {
         <select className="field w-full" value={selected || ''} onChange={e => onPick(Number(e.target.value) || null)} aria-label="产品类目">
           <option value="">全部产品 ({total})</option>
           {flat.map(({ n, depth }) => (
-            <option key={n.id} value={n.id}>{'\u00A0\u00A0'.repeat(depth)}{depth ? '└ ' : ''}{n.name} ({n.total})</option>
+            <option key={n.id} value={n.id}>{'\u00A0\u00A0'.repeat(depth)}{depth ? '└ ' : ''}{n.zh || n.name} ({n.total})</option>
           ))}
         </select>
       </div>
@@ -159,39 +174,48 @@ function CategoryNav({ tree, total, selected, onPick }) {
         <div className="px-4 py-3 border-b font-medium">☰ 产品类目</div>
         <div className="p-2 space-y-0.5 max-h-[75vh] overflow-y-auto">
           <CatRow label="全部产品" count={total} depth={0} active={!selected} onClick={() => onPick(null)} />
-          {tree.roots.map(n => <CatNode key={n.id} node={n} depth={0} selected={selected} open={open} onToggle={toggle} onPick={onPick} />)}
+          {tree.roots.map(n => <CatNode key={n.id} node={n} depth={0} selected={selected} open={open} onToggle={toggle} onPick={onPick} onEditZh={onEditZh} />)}
         </div>
       </aside>
     </>
   );
 }
 
-function CatNode({ node, depth, selected, open, onToggle, onPick }) {
+function CatNode({ node, depth, selected, open, onToggle, onPick, onEditZh }) {
   const isOpen = open.has(node.id);
   const hasKids = node.children.length > 0;
   return (
     <>
-      <CatRow label={node.name} count={node.total} depth={depth} active={selected === node.id}
+      {/* 有中文名时中文为主、英文小字在下（同 DropLJ） */}
+      <CatRow label={node.zh || node.name} sub={node.zh ? node.name : null} count={node.total} depth={depth} active={selected === node.id}
         arrow={hasKids ? (isOpen ? '▾' : '▸') : null} onArrow={() => onToggle(node.id)}
+        onEdit={onEditZh ? () => onEditZh(node) : null}
         onClick={() => { onPick(node.id); if (hasKids && !isOpen) onToggle(node.id); }} />
       {isOpen && node.children.map(k => (
-        <CatNode key={k.id} node={k} depth={depth + 1} selected={selected} open={open} onToggle={onToggle} onPick={onPick} />
+        <CatNode key={k.id} node={k} depth={depth + 1} selected={selected} open={open} onToggle={onToggle} onPick={onPick} onEditZh={onEditZh} />
       ))}
     </>
   );
 }
 
-function CatRow({ label, count, active, onClick, depth = 0, arrow = null, onArrow }) {
+function CatRow({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null }) {
   return (
-    <div className={`flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-brand-50 text-brand font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
+    <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-brand-50 text-brand font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
       style={{ paddingLeft: 4 + depth * 14 }}>
       <button type="button" onClick={onArrow} disabled={!arrow} aria-label={arrow ? '展开 / 收起' : undefined}
         className="w-5 h-7 shrink-0 text-gray-400 hover:text-gray-700 disabled:cursor-default">{arrow}</button>
-      <button type="button" onClick={onClick} title={label}
+      <button type="button" onClick={onClick} title={sub ? `${label}（${sub}）` : label}
         className="flex-1 min-w-0 flex items-center justify-between gap-2 py-2 pr-2 text-left">
-        <span className="truncate">{label}</span>
+        <span className="min-w-0">
+          <span className="block truncate">{label}</span>
+          {sub && <span className="block truncate text-[11px] leading-tight text-gray-400 font-normal">{sub}</span>}
+        </span>
         <span className="text-xs bg-gray-100 rounded-full px-2 shrink-0">{count}</span>
       </button>
+      {onEdit && (
+        <button type="button" onClick={onEdit} title="设置中文名" aria-label="设置中文名"
+          className="w-5 shrink-0 text-xs text-gray-300 hover:text-brand opacity-0 group-hover:opacity-100 focus:opacity-100">✎</button>
+      )}
     </div>
   );
 }

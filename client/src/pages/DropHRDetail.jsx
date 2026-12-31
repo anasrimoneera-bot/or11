@@ -51,7 +51,12 @@ export default function DropHRDetail() {
             {item.barcode && <span className="px-2 py-1 rounded-full bg-gray-100 text-gray-600 font-mono">UPC {item.barcode}</span>}
           </div>
           {item.category_path && (
-            <Link to={`${listBase}?cat=${item.category_id}`} className="block text-sm text-gray-500 hover:text-brand">{item.category_path}</Link>
+            <Link to={`${listBase}?cat=${item.category_id}`} className="block text-sm text-gray-500 hover:text-brand">
+              {item.category_path_zh || item.category_path}
+              {item.category_path_zh && item.category_path_zh !== item.category_path && (
+                <span className="block text-xs text-gray-400">{item.category_path}</span>
+              )}
+            </Link>
           )}
           <h1 className="text-xl md:text-2xl font-bold break-words">{item.title || item.sku}</h1>
           <div className="grid grid-cols-2 gap-3 border-t pt-4">

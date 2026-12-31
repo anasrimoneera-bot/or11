@@ -515,6 +515,8 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
     level INTEGER,
     active INTEGER
   )`);
+  // BOSS 手工改的分类中文名（优先于 homerootsCategoryZh.js 里的译名）
+  db.exec('CREATE TABLE IF NOT EXISTS homeroots_category_zh (c_id INTEGER PRIMARY KEY, zh TEXT NOT NULL)');
 })();
 
 // 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。
