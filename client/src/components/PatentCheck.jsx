@@ -10,19 +10,20 @@ const tone = (s) => (s >= 0.85 ? 'bg-red-50 text-red-700' : s >= 0.7 ? 'bg-amber
 const STALE_MS = 10 * 60 * 1000; // 与 server/routes/patent.js 一致：分析超过 10 分钟可以重新提交
 const PAGE_SIZE = 20;            // 与 server/routes/patent.js 的 HITS_PAGE 一致（第一页随检测结果返回）
 
-export default function PatentCheck({ country, code }) {
+// source：droplj / drophr（DropHR 只有美国，country 传 美国）
+export default function PatentCheck({ source = 'droplj', country, code }) {
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const cur = useRef('');
-  cur.current = `${country}|${code}`;
+  cur.current = `${source}|${country}|${code}`;
   const load = () => {
     const k = cur.current;
-    api.get('/patent/check', { params: { country, code } })
+    api.get('/patent/check', { params: { source, country, code } })
       .then(r => { if (cur.current === k) setInfo(r.data); })
       .catch(() => { if (cur.current === k) setInfo(null); });
   };
-  useEffect(() => { setInfo(null); setErr(''); load(); /* eslint-disable-next-line */ }, [country, code]);
+  useEffect(() => { setInfo(null); setErr(''); load(); /* eslint-disable-next-line */ }, [source, country, code]);
   // 月亮树分析中：每 5 秒查一次
   useEffect(() => {
     if (info?.check?.status !== 'pending') return;
@@ -42,7 +43,7 @@ export default function PatentCheck({ country, code }) {
     if (!window.confirm(msg)) return;
     setBusy(true); setErr('');
     try {
-      const { data } = await api.post('/patent/check', { country, code, ...(c?.status === 'done' ? { force: true } : {}) });
+      const { data } = await api.post('/patent/check', { source, country, code, ...(c?.status === 'done' ? { force: true } : {}) });
       setInfo(i => ({ ...i, check: data.check }));
     } catch (e) {
       setErr(e.response?.data?.error || '检测失败');
@@ -72,7 +73,7 @@ export default function PatentCheck({ country, code }) {
         </div>
       )}
       {c?.status === 'failed' && <div className="text-sm text-red-600">检测失败：{c.error}</div>}
-      {c?.status === 'done' && <Results key={c.created_at} c={c} country={country} code={code} />}
+      {c?.status === 'done' && <Results key={c.created_at} c={c} source={source} country={country} code={code} />}
       {err && <div className="text-sm text-red-600">{err}</div>}
       {c && (
         <div className="text-xs text-gray-400 flex items-center gap-2 flex-wrap border-t pt-2">
@@ -86,7 +87,7 @@ export default function PatentCheck({ country, code }) {
 }
 
 // 全部结果按相似度从高到低分页（第一页随检测结果一起返回，后面的页向服务端取）
-function Results({ c, country, code }) {
+function Results({ c, source, country, code }) {
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState(c.results);
   const [loading, setLoading] = useState(false);
@@ -95,12 +96,12 @@ function Results({ c, country, code }) {
     if (page === 0) { setRows(c.results); setErr(''); return; }
     let alive = true;
     setLoading(true);
-    api.get('/patent/check/hits', { params: { country, code, offset: page * PAGE_SIZE, limit: PAGE_SIZE } })
+    api.get('/patent/check/hits', { params: { source, country, code, offset: page * PAGE_SIZE, limit: PAGE_SIZE } })
       .then(r => { if (alive) { setRows(r.data.rows); setErr(''); } })
       .catch(e => { if (alive) setErr(e.response?.data?.error || '加载失败'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [page, c, country, code]);
+  }, [page, c, source, country, code]);
 
   if (!c.results.length) return <div className="text-sm text-green-700">✓ 没有找到相近的外观专利</div>;
   const pages = Math.max(1, Math.ceil(c.saved / PAGE_SIZE));

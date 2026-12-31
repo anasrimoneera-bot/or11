@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api';
 import CopyButton from '../components/CopyButton.jsx';
+import PatentCheck from '../components/PatentCheck.jsx';
 
 // DropHR 产品详情：图片、价格（含运费和加价的最终价）、库存、卖点、描述、参数、尺寸 / 重量 / 包装
 export default function DropHRDetail() {
@@ -83,6 +84,8 @@ export default function DropHRDetail() {
           {item.inventory_at && <div className="text-xs text-gray-400">价格库存更新于 {new Date(item.inventory_at).toLocaleString()}</div>}
         </div>
       </div>
+
+      <PatentCheck source="drophr" country="美国" code={item.sku} />
 
       {specs.length > 0 && (
         <div className="bg-white rounded-xl shadow p-4 md:p-6">
