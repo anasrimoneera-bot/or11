@@ -74,6 +74,18 @@ function leafCategories(tree) {
   list(tree?.data ?? tree).forEach(walk);
   return out;
 }
+// 分类树 → 全部分类 [{ id, name, parent, level, active }]（存表给产品页做分类导航）
+function flattenCategories(tree) {
+  const out = [];
+  const list = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
+  const walk = (node, parent, level) => {
+    if (!node || !Number.isInteger(Number(node.c_id))) return;
+    out.push({ id: Number(node.c_id), name: node.c_name || '', parent, level, active: String(node.c_is_active) === '0' ? 0 : 1 });
+    list(node.children).forEach(k => walk(k, Number(node.c_id), level + 1));
+  };
+  list(tree?.data ?? tree).forEach(n => walk(n, 0, 0));
+  return out;
+}
 const inventoryInfo = (ocid) => call(c => c.get(`/v2/buyer/inventory/info/${encodeURIComponent(ocid)}`));
 const createOrder = (body) => call(c => c.post('/v1/buyer/orders', body));
 const orderStatus = (po) => call(c => c.get('/v1/buyer/orders/status', { params: { po_number: po } }));
@@ -147,6 +159,6 @@ function mapOrderStatus(s) {
 
 module.exports = {
   COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting,
-  listProducts, STATUSES, categoryTree, leafCategories, inventoryInfo, createOrder, orderStatus, costOf,
+  listProducts, STATUSES, categoryTree, leafCategories, flattenCategories, inventoryInfo, createOrder, orderStatus, costOf,
   splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
 };

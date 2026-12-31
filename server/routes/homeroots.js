@@ -13,6 +13,40 @@ const parse = (s, fallback) => { try { return s ? JSON.parse(s) : fallback; } ca
 // 价格 = 进货价（当前价 + 运费）× (1+增值税%) × (1+美国加价%) × (1+用户加价%)，只返回最终价
 const priced = (p, factor) => { const c = hr.costOf(p); return c != null ? toPrice(c, factor) : null; };
 
+// 分类导航：HomeRoots 分类树（同步时存表）+ 每个分类的产品数（含下级，往上逐级加）；只返回有产品的分类
+const Q_CATS = db.prepare('SELECT c_id AS id, name, parent FROM homeroots_categories WHERE active = 1');
+const Q_CAT_COUNTS = db.prepare(`SELECT category_id AS id, COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock
+  FROM homeroots_products WHERE category_id IS NOT NULL GROUP BY category_id`);
+const Q_ALL_COUNT = db.prepare('SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products');
+
+router.get('/categories', (req, res) => {
+  const byId = new Map(Q_CATS.all().map(c => [c.id, { ...c, total: 0, in_stock: 0 }]));
+  for (const r of Q_CAT_COUNTS.all()) {
+    for (let n = byId.get(r.id), depth = 0; n && depth < 10; n = byId.get(n.parent), depth++) {
+      n.total += r.total;
+      n.in_stock += r.in_stock;
+    }
+  }
+  res.json({ ...Q_ALL_COUNT.get(), categories: [...byId.values()].filter(c => c.total > 0) });
+});
+
+// 某个分类及其全部下级的 c_id（产品挂在最底层分类上）
+function categoryWithChildren(id) {
+  const kids = new Map();
+  for (const c of Q_CATS.all()) { if (!kids.has(c.parent)) kids.set(c.parent, []); kids.get(c.parent).push(c.id); }
+  const out = [id];
+  for (let i = 0; i < out.length && out.length < 2000; i++) out.push(...(kids.get(out[i]) || []));
+  return out;
+}
+
+// 分类路径「Bed & Bath > Mattresses」
+function categoryPath(id) {
+  const byId = new Map(Q_CATS.all().map(c => [c.id, c]));
+  const names = [];
+  for (let n = byId.get(id), depth = 0; n && depth < 10; n = byId.get(n.parent), depth++) names.unshift(n.name);
+  return names.join(' > ') || null;
+}
+
 router.get('/products', (req, res) => {
   const q = String(req.query.q || '').trim();
   const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 60);
@@ -20,6 +54,12 @@ router.get('/products', (req, res) => {
   const conds = [];
   const args = [];
   if (req.query.in_stock === '1') conds.push('stock > 0');
+  const cat = Number(req.query.category);
+  if (Number.isInteger(cat) && cat > 0) {
+    const ids = categoryWithChildren(cat);
+    conds.push(`category_id IN (${ids.map(() => '?').join(',')})`);
+    args.push(...ids);
+  }
   if (q) { conds.push('(sku LIKE ? OR title LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) AS c FROM homeroots_products ${where}`).get(...args).c;
@@ -41,6 +81,7 @@ router.get('/products/:sku', (req, res) => {
     bullets: parse(p.bullets, []), images: parse(p.images, []), attributes: parse(p.attributes, []), specs: parse(p.specs, {}),
     stock: p.stock, eta: p.stock > 0 ? null : p.eta, leadtime: p.leadtime, inventory_at: p.inventory_at,
     price: priced(p, priceFactor(hr.COUNTRY, req.user.id)),
+    category_id: p.category_id, category_path: p.category_id ? categoryPath(p.category_id) : null,
   });
 });
 
