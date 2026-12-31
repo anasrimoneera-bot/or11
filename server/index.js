@@ -32,6 +32,7 @@ app.use('/api/tools', require('./routes/tools'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/solidwood', require('./routes/solidwood'));
 app.use('/api/homeroots', require('./routes/homeroots'));
+app.use('/api/patent', require('./routes/patent'));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 

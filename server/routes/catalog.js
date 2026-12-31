@@ -88,11 +88,8 @@ router.get('/categories', (req, res) => {
   });
 });
 
-// 商品详情
-router.get('/item', (req, res) => {
-  const country = resolveCountry(req.query.country);
-  const code = String(req.query.code || '').trim();
-  if (!country || !code) return res.status(400).json({ error: '参数错误' });
+// 一个 DropLJ 商品（上传了总表的国家只开放总表里的 SKU，与列表一致）；images = 详情页显示的图片，第一张是主图
+function findItem(country, code) {
   const r = db.prepare(`
     SELECT p.code, p.stock, p.b2b_price, p.name, p.category_path AS api_category, p.image_url AS api_image,
            m.sku AS master_sku, m.title, m.category_path, m.properties, m.description, m.images, m.image_url,
@@ -101,11 +98,21 @@ router.get('/item', (req, res) => {
     LEFT JOIN country_master_skus m ON m.country = p.country AND m.sku = p.code
     WHERE p.country = ? AND p.code = ?
   `).get(country, code);
-  // 上传了总表的国家只开放总表里的 SKU（与列表一致）
-  if (!r || (Q_HAS_MASTER.get(country) && !r.master_sku)) return res.status(404).json({ error: '商品不存在' });
+  if (!r || (Q_HAS_MASTER.get(country) && !r.master_sku)) return null;
   let images = [];
   try { images = r.images ? JSON.parse(r.images) : []; } catch { images = []; }
   if (!images.length) images = [r.image_url || r.api_image].filter(Boolean);
+  return { ...r, images };
+}
+
+// 商品详情
+router.get('/item', (req, res) => {
+  const country = resolveCountry(req.query.country);
+  const code = String(req.query.code || '').trim();
+  if (!country || !code) return res.status(400).json({ error: '参数错误' });
+  const r = findItem(country, code);
+  if (!r) return res.status(404).json({ error: '商品不存在' });
+  const { images } = r;
   const categoryPath = r.category_path || (r.api_category ? r.api_category.split('/').join(' > ') : null);
   const factor = priceFactor(country, req.user.id);
   // 同一组父子变体的全部子体（只有 1 个就是单品，不返回）
@@ -411,6 +418,7 @@ router.get('/bestsellers', (req, res) => {
 
 module.exports = router;
 module.exports.resolveCountry = resolveCountry;
+module.exports.findItem = findItem;
 module.exports.BEST_WINDOWS = BEST_WINDOWS;
 module.exports.rankedFor = rankedFor;
 module.exports.listedIn = listedIn;
