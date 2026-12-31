@@ -66,16 +66,17 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
   useEffect(clearSel, [country, days]);
   const toggle = (code) => { setAllMode(false); setSelected(prev => { const n = new Set(prev); n.has(code) ? n.delete(code) : n.add(code); return n; }); };
   const [picking, setPicking] = useState(false);
-  const [pickResults, setPickResults] = useState(null);
+  const [pickResults, setPickResults] = useState(null); // { results, familyAdded }
+  const [withFamily, setWithFamily] = useState(true);   // 只有 DropLJ 有父子数据
   const generate = async () => {
     const name = prompt('给这批选品起个名字（可留空；每个店铺一个选品码，名字后面会加店铺名）：', `爆款 近${days}天`);
     if (name === null) return;
     setPicking(true);
     try {
       const { data: r } = await api.post('/shelf/bestseller-selections', {
-        source, country, days, stores: shops, name, ...(allMode ? { all: true } : { skus: [...selected] }),
+        source, country, days, stores: shops, name, with_family: withFamily, ...(allMode ? { all: true } : { skus: [...selected] }),
       });
-      setPickResults(r.results);
+      setPickResults({ results: r.results, familyAdded: r.family_added || 0 });
       clearSel();
     } catch (e) {
       alert(e.response?.data?.error || '生成选品码失败');
@@ -127,9 +128,10 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
       )}
       {shelf && rows.length > 0 && (
         <PickBar country={country} count={selected.size} allMode={allMode} total={data?.total || 0} shopsCount={shops.length}
-          picking={picking} onSelectAll={() => setAllMode(true)} onClear={clearSel} onGenerate={generate} />
+          picking={picking} onSelectAll={() => setAllMode(true)} onClear={clearSel} onGenerate={generate}
+          withFamily={source === 'droplj' ? withFamily : null} onWithFamily={setWithFamily} />
       )}
-      {pickResults && <PickResults results={pickResults} onClose={() => setPickResults(null)} />}
+      {pickResults && <PickResults results={pickResults.results} familyAdded={pickResults.familyAdded} onClose={() => setPickResults(null)} />}
 
       {error && <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3">{error}</div>}
       {loading && !data && <div className="p-6 text-center text-gray-400">加载中...</div>}

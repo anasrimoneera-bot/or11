@@ -59,6 +59,7 @@ export default function Catalog() {
   const [panel, setPanel] = useState(false);
   const [picking, setPicking] = useState(false);
   const [pickResult, setPickResult] = useState(null);
+  const [withFamily, setWithFamily] = useState(true); // 勾选的 SKU 生成选品码时带上同组父子体
   const [recycleOpen, setRecycleOpen] = useState(false);
 
   const loadCats = () => api.get('/catalog/categories', { params: { country } }).then(r => setCats(r.data)).catch(() => setCats({ total: 0, categories: [] }));
@@ -139,7 +140,7 @@ export default function Catalog() {
     setPicking(true);
     try {
       const { data: r } = await api.post('/shelf/selections', {
-        country, name, skus: [...selected],
+        country, name, skus: [...selected], with_family: withFamily,
         filters: bulk.map(({ total, unit, ...f }) => f),
       });
       setPickResult(r);
@@ -309,6 +310,11 @@ export default function Catalog() {
                 <span className="text-gray-600" title="生成选品码时自动去重">
                   已选{selected.size > 0 && <> <b>{selected.size}</b> 个 SKU</>}{selected.size > 0 && bulk.length > 0 && ' +'}{bulk.length > 0 && <> <b>{bulk.length}</b> 个范围</>}
                 </span>
+                {PICK_COUNTRIES.includes(country) && selected.size > 0 && (
+                  <label className="inline-flex items-center gap-1 text-xs text-gray-600 cursor-pointer" title="勾选的 SKU 有父子变体（同一 F-SKU）时，同组的其他子体也一起放进选品码">
+                    <input type="checkbox" checked={withFamily} onChange={e => setWithFamily(e.target.checked)} /> 带上同组父子体
+                  </label>
+                )}
                 {PICK_COUNTRIES.includes(country) && (
                 <button onClick={makePick} disabled={picking} className="btn btn-primary text-xs py-1 px-2 disabled:opacity-50">
                   🎯 {picking ? '生成中…' : '生成选品码'}
@@ -473,7 +479,7 @@ function PickResult({ r, onClose }) {
         <div className="font-bold">🎯 选品码已生成</div>
         <div className="text-3xl font-mono tracking-widest text-center text-blue-700 select-all">{r.pick_code}</div>
         <div className="text-sm text-gray-600">
-          {r.country} · {r.sku_count} 个 SKU。在 AI 工具「一键处理 → 一键上架更新（ERP选品）」里填这个选品码运行；
+          {r.country} · {r.sku_count} 个 SKU{r.family_added > 0 && `（含同组父子体 ${r.family_added} 个）`}。在 AI 工具「一键处理 → 一键上架更新（ERP选品）」里填这个选品码运行；
           店铺里已上架的 SKU 会自动跳过，每轮约 2000 个。最后一次使用后 7 天内有效。
         </div>
         <div className="flex gap-2 justify-end">

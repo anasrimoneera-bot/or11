@@ -23,7 +23,11 @@ function config() {
     enabled: getSetting('homeroots_enabled') === '1',
     categoryIds: splitList(getSetting('homeroots_category_ids')),
     statuses: splitList(getSetting('homeroots_statuses')),
+    // 产品列表一轮 = 把全部 分类 × 等级 翻一遍，可以跨好几次同步。listCycle = 正在翻的这一轮的开始时间（没有 = 不在翻）；
+    // lastListAt = 最近一轮完整翻完的那一轮的开始时间；listDoneAt = 上一轮结束的时间
+    listCycle: getSetting('homeroots_list_cycle') || null,
     lastListAt: getSetting('homeroots_last_list_at') || null,
+    listDoneAt: getSetting('homeroots_list_done_at') || null,
   };
 }
 const hasApi = () => !!config().token;

@@ -4,7 +4,7 @@ const path = require('path');
 const { fork } = require('child_process');
 const db = require('../db');
 const { authRequired } = require('../middleware/auth');
-const { buildScope } = require('../catalogScope');
+const { buildScope, Q_HAS_MASTER } = require('../catalogScope');
 const { resolveCountry } = require('./catalog');
 const { shelfOwner } = require('../shelfOwner');
 
@@ -66,7 +66,29 @@ function solidwoodScope(country, f) {
   return { key: 'p.sku', from, fromArgs };
 }
 
-// 生成选品码：skus = 手动勾选的 SKU；filters = 「选中整个分类」的筛选条件（服务端展开）
+// 勾选的 DropLJ 商品带上同组父子体：同一 F-SKU 的全部子体（只收本国家可售范围里的）。只有上传了总表的国家有 F-SKU。
+// 返回 { codes（原来的 + 补上的）, added（补上了几个）}
+function withFamilies(country, codes) {
+  if (!codes.length || !Q_HAS_MASTER.get(country)) return { codes, added: 0 };
+  const inList = (n) => Array(n).fill('?').join(',');
+  const fams = new Set();
+  for (let i = 0; i < codes.length; i += 500) {
+    const chunk = codes.slice(i, i + 500);
+    db.prepare(`SELECT DISTINCT family FROM country_master_skus WHERE country = ? AND family IS NOT NULL AND sku IN (${inList(chunk.length)})`)
+      .all(country, ...chunk).forEach(r => fams.add(r.family));
+  }
+  const out = new Set(codes);
+  const sc = buildScope(country, {});
+  const list = [...fams];
+  for (let i = 0; i < list.length; i += 500) {
+    const chunk = list.slice(i, i + 500);
+    db.prepare(`SELECT ${sc.key} AS code ${sc.from} AND m.family IN (${inList(chunk.length)})`)
+      .all(...sc.fromArgs, ...chunk).forEach(r => out.add(String(r.code)));
+  }
+  return { codes: [...out], added: out.size - codes.length };
+}
+
+// 生成选品码：skus = 手动勾选的 SKU（默认带上同组父子体，with_family: false 不带）；filters = 「选中整个分类」的筛选条件（服务端展开）
 router.post('/selections', authRequired, (req, res) => {
   const country = resolveCountry(req.body?.country);
   if (!country) return res.status(400).json({ error: '请选择国家' });
@@ -78,13 +100,19 @@ router.post('/selections', authRequired, (req, res) => {
   if (manual.length > MAX_SKUS) return res.status(400).json({ error: `一次最多 ${MAX_SKUS} 个 SKU` });
 
   // 手动勾选的：只收本国家可售范围里的（与产品展示一致）
+  let familyAdded = 0;
   if (manual.length) {
     const sc = scope(country, {});
+    const picked = new Set();
     for (let i = 0; i < manual.length; i += 500) {
       const chunk = manual.slice(i, i + 500);
       db.prepare(`SELECT ${sc.key} AS code ${sc.from} AND ${sc.key} IN (${chunk.map(() => '?').join(',')})`)
-        .all(...sc.fromArgs, ...chunk).forEach(r => set.add(String(r.code)));
+        .all(...sc.fromArgs, ...chunk).forEach(r => picked.add(String(r.code)));
     }
+    let codes = [...picked];
+    if (req.body?.source !== 'solidwood' && req.body?.with_family !== false) ({ codes, added: familyAdded } = withFamilies(country, codes));
+    codes.forEach(c => set.add(c));
+    if (set.size > MAX_SKUS) return res.status(400).json({ error: `带上同组父子体后超过 ${MAX_SKUS} 个 SKU，请少选一些` });
   }
   const filters = Array.isArray(req.body?.filters) ? req.body.filters.slice(0, 50) : [];
   for (const f of filters) {
@@ -112,7 +140,7 @@ router.post('/selections', authRequired, (req, res) => {
     }
   }
   if (!set.size) return res.status(400).json({ error: '没有选中任何可售 SKU' });
-  res.json(saveSelection(owner, req.user.id, country, req.body?.name, [...set]));
+  res.json({ ...saveSelection(owner, req.user.id, country, req.body?.name, [...set]), family_added: familyAdded });
 });
 
 function saveSelection(owner, createdBy, country, rawName, skus) {
@@ -126,7 +154,8 @@ function saveSelection(owner, createdBy, country, rawName, skus) {
 }
 
 // 爆款分析 → 给所选店铺各生成一个选品码：每个店铺只放这些爆款里该店铺还没上架的。
-// skus = 勾选的爆款；all = 当前天数排名里的全部爆款。DropHR 暂不接入 AI 工具，不能生成。
+// skus = 勾选的爆款；all = 当前天数排名里的全部爆款。DropLJ 默认带上同组父子体（with_family: false 不带）。
+// DropHR 暂不接入 AI 工具，不能生成。
 router.post('/bestseller-selections', authRequired, (req, res) => {
   const catalog = require('./catalog');
   const source = req.body?.source === 'drophw' ? 'drophw' : req.body?.source === 'droplj' ? 'droplj' : null;
@@ -150,6 +179,8 @@ router.post('/bestseller-selections', authRequired, (req, res) => {
     candidates = candidates.filter(c => withImg.has(c));
   }
   if (!candidates.length) return res.status(400).json({ error: '没有选中可上架的爆款' });
+  let familyAdded = 0;
+  if (source === 'droplj' && req.body?.with_family !== false) ({ codes: candidates, added: familyAdded } = withFamilies(country, candidates));
 
   const owner = shelfOwner(req.user).id;
   const listed = catalog.listedIn(owner, country, stores, candidates);
@@ -160,7 +191,7 @@ router.post('/bestseller-selections', authRequired, (req, res) => {
     if (skus.length > MAX_SKUS) return { store, skipped: `超过 ${MAX_SKUS} 个 SKU，请少选一些` };
     return { store, ...saveSelection(owner, req.user.id, country, `${base} · ${store}`, skus) };
   });
-  res.json({ results });
+  res.json({ results, family_added: familyAdded });
 });
 
 // 我的选品码（最近 50 个）
