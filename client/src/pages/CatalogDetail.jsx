@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api';
 import { currencySymbol } from './Catalog.jsx';
 import CopyButton from '../components/CopyButton.jsx';
+import PatentCheck from '../components/PatentCheck.jsx';
 
 // 商品详情：图片（总表 Image 1-9）、标题、分类、采购价、库存、详情描述、属性。
 // 有父子变体（同一 F-SKU）时显示颜色 / 尺寸 / 全部款式，点哪个子体就换成它的图片和资料
@@ -94,6 +95,7 @@ export default function CatalogDetail() {
         </div>
       </div>
 
+      <PatentCheck country={item.country} code={item.code} />
       {item.description && <Section title="🔍 产品详情" text={item.description} />}
       {item.properties && <Section title="产品属性" text={item.properties} />}
     </div>

@@ -14,6 +14,7 @@ export default function AdminSettings({ user }) {
       <AmazonRatesCard />
       <DropxlAccountsCard />
       <HomerootsCard />
+      <PatentApiCard />
       {user?.is_owner && <SmtpCard />}
       {user?.is_owner && <AftersalesMailCard />}
     </div>
@@ -714,6 +715,65 @@ function HomerootsCard() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// 外观专利检测（月亮树）API Key：只写不读，接口只返回末 4 位
+function PatentApiCard() {
+  const [cfg, setCfg] = useState(null);
+  const [f, setF] = useState({ key: '', base_url: '' });
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(null);
+  useEffect(() => {
+    api.get('/patent/admin/config').then(r => { setCfg(r.data); setF(p => ({ ...p, base_url: r.data.base_url })); })
+      .catch(e => setMsg({ ok: false, text: e.response?.data?.error || '读取配置失败' }));
+  }, []);
+
+  const run = async (kind, fn) => {
+    setBusy(kind); setMsg(null);
+    try { await fn(); } catch (e) { setMsg({ ok: false, text: e.response?.data?.error || '操作失败' }); } finally { setBusy(''); }
+  };
+  const save = () => run('save', async () => {
+    const { data } = await api.put('/patent/admin/config', { base_url: f.base_url, key: f.key.trim() || undefined });
+    setF(p => ({ ...p, key: '' }));
+    setCfg(data);
+    setMsg({ ok: true, text: '已保存' });
+  });
+  const test = () => run('test', async () => {
+    const { data } = await api.post('/patent/admin/test');
+    setMsg(data.ok
+      ? { ok: true, text: `✓ 连接成功：积分余额 ${data.balance ?? '?'}${data.today?.remaining != null ? `，今天还能用 ${data.today.remaining}` : ''}` }
+      : { ok: false, text: `✗ ${data.error}` });
+  });
+
+  if (!cfg) return <div className="bg-white rounded-xl shadow p-5 text-sm text-gray-400">{msg ? msg.text : '加载中...'}</div>;
+  return (
+    <div className="bg-white rounded-xl shadow p-5 space-y-4">
+      <div className="border-b pb-3">
+        <div className="font-semibold">🛡️ 外观专利检测（月亮树）</div>
+        <div className="text-xs text-gray-500 mt-1">
+          填月亮树的 API Key 后，管理员可以在 DropLJ 商品详情页用主图检索该国家的外观专利（每次扣月亮树 200 积分）。
+          结果按商品保存，分销商打开详情页也能看到。
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3 text-sm">
+        <label className="space-y-1">
+          <span className="text-xs text-gray-500">API Key {cfg.has_key ? `（已配置，尾号 ${cfg.key_tail}；留空不修改）` : '（未配置）'}</span>
+          <input type="password" autoComplete="new-password" className="field" value={f.key} onChange={e => setF({ ...f, key: e.target.value })}
+            placeholder={cfg.has_key ? '••••••••' : '粘贴 API Key'} />
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs text-gray-500">API 地址</span>
+          <input className="field" value={f.base_url} onChange={e => setF({ ...f, base_url: e.target.value })} placeholder={cfg.default_base_url} />
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button onClick={save} disabled={!!busy} className="btn btn-primary text-sm">{busy === 'save' ? '保存中...' : '保存'}</button>
+        <button onClick={test} disabled={!!busy || !cfg.has_key} className="btn btn-secondary text-sm">{busy === 'test' ? '测试中...' : '测试连接'}</button>
+      </div>
+      {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
+      <div className="text-xs text-gray-500 border-t pt-3">已检测 {cfg.checks?.total || 0} 个商品（已出结果 {cfg.checks?.done || 0} 个）</div>
     </div>
   );
 }

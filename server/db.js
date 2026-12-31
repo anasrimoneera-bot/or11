@@ -519,6 +519,27 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
   db.exec('CREATE TABLE IF NOT EXISTS homeroots_category_zh (c_id INTEGER PRIMARY KEY, zh TEXT NOT NULL)');
 })();
 
+// 外观专利检测（月亮树以图检索）：每个商品留最近一次检测。status = pending（月亮树分析中）/ done / failed；
+// results = 最相似的专利（JSON），countries = 检索的月亮树国家代码
+db.exec(`CREATE TABLE IF NOT EXISTS patent_checks (
+  source TEXT NOT NULL,
+  country TEXT NOT NULL,
+  code TEXT NOT NULL,
+  image_url TEXT,
+  countries TEXT,
+  patent_id TEXT,
+  status TEXT NOT NULL,
+  total INTEGER,
+  top_score REAL,
+  results TEXT,
+  error TEXT,
+  created_by INTEGER,
+  created_at TEXT,
+  polled_at TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (source, country, code)
+)`);
+
 // 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。
 // 确认采购时按它决定推送到哪个供应商；DropHR 订单的供应商单号存在 dropxl_order_id（HomeRoots 发票号）。
 (function ensureOrderSupplierColumn() {
