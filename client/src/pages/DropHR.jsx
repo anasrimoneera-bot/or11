@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api';
 import BestsellerPanel, { ViewTabs } from '../components/BestsellerPanel.jsx';
+import CopyButton from '../components/CopyButton.jsx';
 
 // DropHR（HomeRoots，只有美国）：产品由系统设置里配置的 API 自动同步；价格为算好的最终价（含运费和加价）
 const PAGE_SIZE = 24;
@@ -189,7 +190,7 @@ function CatNode({ node, depth, selected, open, onToggle, onPick, onEditZh }) {
       {/* 有中文名时中文为主、英文小字在下（同 DropLJ） */}
       <CatRow label={node.zh || node.name} sub={node.zh ? node.name : null} count={node.total} depth={depth} active={selected === node.id}
         arrow={hasKids ? (isOpen ? '▾' : '▸') : null} onArrow={() => onToggle(node.id)}
-        onEdit={onEditZh ? () => onEditZh(node) : null}
+        onEdit={onEditZh ? () => onEditZh(node) : null} copyText={node.name}
         onClick={() => { onPick(node.id); if (hasKids && !isOpen) onToggle(node.id); }} />
       {isOpen && node.children.map(k => (
         <CatNode key={k.id} node={k} depth={depth + 1} selected={selected} open={open} onToggle={onToggle} onPick={onPick} onEditZh={onEditZh} />
@@ -198,7 +199,7 @@ function CatNode({ node, depth, selected, open, onToggle, onPick, onEditZh }) {
   );
 }
 
-function CatRow({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null }) {
+function CatRow({ label, sub = null, count, active, onClick, depth = 0, arrow = null, onArrow, onEdit = null, copyText = null }) {
   return (
     <div className={`group flex items-center gap-1 rounded-lg text-sm ${active ? 'bg-brand-50 text-brand font-medium' : 'hover:bg-gray-50 text-gray-700'}`}
       style={{ paddingLeft: 4 + depth * 14 }}>
@@ -212,6 +213,7 @@ function CatRow({ label, sub = null, count, active, onClick, depth = 0, arrow = 
         </span>
         <span className="text-xs bg-gray-100 rounded-full px-2 shrink-0">{count}</span>
       </button>
+      {copyText && <CopyButton text={copyText} title="复制英文类目名" className="opacity-0 group-hover:opacity-100 focus:opacity-100" />}
       {onEdit && (
         <button type="button" onClick={onEdit} title="设置中文名" aria-label="设置中文名"
           className="w-5 shrink-0 text-xs text-gray-300 hover:text-brand opacity-0 group-hover:opacity-100 focus:opacity-100">✎</button>
