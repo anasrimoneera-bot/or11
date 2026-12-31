@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../api';
+import { StorePicker, ListedChips, PickBar, PickResults, PICK_COUNTRIES } from './BestsellerShelf.jsx';
 
 // 爆款分析：按最近 N 天供应商库存减少量排名（库存减少 ≈ 卖出），没有库存减少的商品不参与。
 // 嵌在各供货来源的产品页里（网址带 view=best）；国家沿用产品页的 country 参数，页码用 bpage 不和列表的 page 冲突。
@@ -22,11 +23,15 @@ export function ViewTabs({ best, onChange }) {
 }
 
 // source：droplj / drophw / drophr；countries：[{ name, code }]；currency：国家 → 币种符号；detailHref(sku, 国家码) → 详情页地址
-export default function BestsellerPanel({ source, countries, currency, detailHref }) {
+// shelf：显示店铺上架情况、可生成选品码（DropHR 暂不接入 AI 工具，不传）
+export default function BestsellerPanel({ source, countries, currency, detailHref, shelf = false }) {
   const [sp, setSp] = useSearchParams();
   const country = countries.some(c => c.name === sp.get('country')) ? sp.get('country') : countries[0].name;
   const days = WINDOWS.includes(Number(sp.get('days'))) ? Number(sp.get('days')) : 7;
   const page = Number(sp.get('bpage')) || 0;
+  // 所选店铺 / 只看未上架放在网址里（bshops 逗号分隔）
+  const shops = shelf ? (sp.get('bshops') || '').split(',').filter(Boolean) : [];
+  const unlisted = shops.length > 0 && sp.get('bunl') === '1';
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) { if (v === null || v === 0) next.delete(k); else next.set(k, String(v)); }
@@ -38,14 +43,46 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const shopsKey = shops.join(',');
   useEffect(() => {
     setLoading(true);
     setError('');
-    api.get('/catalog/bestsellers', { params: { source, country, days, limit: PAGE_SIZE, offset: page * PAGE_SIZE } })
+    const params = { source, country, days, limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(shopsKey ? { stores: shopsKey } : {}), ...(unlisted ? { unlisted: '1' } : {}) };
+    api.get('/catalog/bestsellers', { params })
       .then(r => setData(r.data))
       .catch(e => { setData(null); setError(e.response?.data?.error || '加载失败，请稍后重试'); })
       .finally(() => setLoading(false));
-  }, [source, country, days, page]);
+  }, [source, country, days, page, shopsKey, unlisted]);
+
+  // 店铺列表（该国家的上架数据）；勾选的爆款（换国家 / 天数就清空，换店铺不清：每个店铺生成时由服务端去掉已上架的）
+  const [stores, setStores] = useState([]);
+  useEffect(() => {
+    if (!shelf) return;
+    api.get('/catalog/stores', { params: { country } }).then(r => setStores(r.data.stores || [])).catch(() => setStores([]));
+  }, [shelf, country]);
+  const [selected, setSelected] = useState(() => new Set());
+  const [allMode, setAllMode] = useState(false);
+  const clearSel = () => { setSelected(new Set()); setAllMode(false); };
+  useEffect(clearSel, [country, days]);
+  const toggle = (code) => { setAllMode(false); setSelected(prev => { const n = new Set(prev); n.has(code) ? n.delete(code) : n.add(code); return n; }); };
+  const [picking, setPicking] = useState(false);
+  const [pickResults, setPickResults] = useState(null);
+  const generate = async () => {
+    const name = prompt('给这批选品起个名字（可留空；每个店铺一个选品码，名字后面会加店铺名）：', `爆款 近${days}天`);
+    if (name === null) return;
+    setPicking(true);
+    try {
+      const { data: r } = await api.post('/shelf/bestseller-selections', {
+        source, country, days, stores: shops, name, ...(allMode ? { all: true } : { skus: [...selected] }),
+      });
+      setPickResults(r.results);
+      clearSel();
+    } catch (e) {
+      alert(e.response?.data?.error || '生成选品码失败');
+    } finally {
+      setPicking(false);
+    }
+  };
 
   const pages = Math.max(1, Math.ceil((data?.total || 0) / PAGE_SIZE));
   const rows = data?.rows || [];
@@ -81,17 +118,35 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
         </div>
       )}
 
+      {shelf && (
+        <div className="bg-white rounded-xl shadow p-3">
+          <StorePicker stores={stores} selected={shops}
+            onChange={(list) => update({ bshops: list.join(',') || null, bunl: list.length ? sp.get('bunl') : null, bpage: 0 })}
+            unlisted={unlisted} onUnlisted={(v) => update({ bunl: v ? 1 : null, bpage: 0 })} />
+        </div>
+      )}
+      {shelf && rows.length > 0 && (
+        <PickBar country={country} count={selected.size} allMode={allMode} total={data?.total || 0} shopsCount={shops.length}
+          picking={picking} onSelectAll={() => setAllMode(true)} onClear={clearSel} onGenerate={generate} />
+      )}
+      {pickResults && <PickResults results={pickResults} onClose={() => setPickResults(null)} />}
+
       {error && <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3">{error}</div>}
       {loading && !data && <div className="p-6 text-center text-gray-400">加载中...</div>}
       {data && rows.length === 0 && (
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
-          {data.tracked_since
-            ? `近 ${days} 天 ${country} 没有库存减少的商品`
-            : '还没有库存变化记录：每次更新供应商库存时记录减少量，下次更新后就开始显示排名，之后按天滚动累计'}
+          {unlisted
+            ? `近 ${days} 天的爆款在所选店铺都已上架`
+            : data.tracked_since
+              ? `近 ${days} 天 ${country} 没有库存减少的商品`
+              : '还没有库存变化记录：每次更新供应商库存时记录减少量，下次更新后就开始显示排名，之后按天滚动累计'}
         </div>
       )}
 
-      {rows.length > 0 && <RankTable rows={rows} days={days} sym={sym} link={(r) => detailHref(r.code, code)} />}
+      {rows.length > 0 && (
+        <RankTable rows={rows} days={days} sym={sym} link={(r) => detailHref(r.code, code)} shops={shops}
+          pick={shelf && PICK_COUNTRIES.includes(country) ? { isOn: (c) => allMode || selected.has(c), toggle, all: allMode } : null} />
+      )}
 
       {pages > 1 && (
         <div className="flex items-center justify-center gap-2 text-sm">
@@ -114,24 +169,35 @@ function Thumb({ url }) {
 
 const fmtDrop = (v) => (v > 0 ? `−${v}` : <span className="text-gray-300">0</span>);
 
-function RankTable({ rows, days, sym, link }) {
+// pick：可勾选（{ isOn(code), toggle(code), all }）；shops：所选店铺，每行显示在这些店铺的上架情况
+function RankTable({ rows, days, sym, link, shops = [], pick = null }) {
+  const pageOn = pick && rows.every(r => pick.isOn(r.code));
+  const togglePage = () => rows.forEach(r => { if (pick.isOn(r.code) === pageOn) pick.toggle(r.code); });
+  const box = (r) => pick && (
+    <input type="checkbox" checked={pick.isOn(r.code)} disabled={pick.all} onChange={() => pick.toggle(r.code)}
+      onClick={e => e.stopPropagation()} aria-label={`选中 ${r.code}`} />
+  );
   return (
     <>
       {/* 手机端：卡片 */}
       <div className="md:hidden space-y-2">
         {rows.map(r => (
-          <Link key={r.code} to={link(r)} className="bg-white rounded-xl shadow p-3 flex items-center gap-3">
-            <span className="w-7 text-center font-bold text-gray-400 tabular-nums">{r.rank}</span>
-            <Thumb url={r.image_url} />
-            <div className="flex-1 min-w-0">
-              <div className="text-sm text-gray-900 line-clamp-2">{r.name || '—'}</div>
-              <div className="text-xs text-gray-500 mt-0.5">SKU {r.code} · 库存 {r.stock ?? '—'}</div>
-            </div>
+          <div key={r.code} className="bg-white rounded-xl shadow p-3 flex items-center gap-3">
+            {box(r)}
+            <Link to={link(r)} className="flex-1 min-w-0 flex items-center gap-3">
+              <span className="w-7 text-center font-bold text-gray-400 tabular-nums">{r.rank}</span>
+              <Thumb url={r.image_url} />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm text-gray-900 line-clamp-2">{r.name || '—'}</div>
+                <div className="text-xs text-gray-500 mt-0.5">SKU {r.code} · 库存 {r.stock ?? '—'}</div>
+                <div className="mt-1"><ListedChips listed={r.listed} shops={shops} /></div>
+              </div>
+            </Link>
             <div className="text-right shrink-0">
               <div className="text-lg font-bold text-gray-900 tabular-nums">−{r[`d${days}`]}</div>
               <div className="text-[11px] text-gray-400">近 {days} 天</div>
             </div>
-          </Link>
+          </div>
         ))}
       </div>
 
@@ -140,8 +206,14 @@ function RankTable({ rows, days, sym, link }) {
         <table className="w-full text-sm">
           <thead>
             <tr>
+              {pick && (
+                <th className="px-3 py-2 w-10">
+                  <input type="checkbox" checked={pageOn} disabled={pick.all} onChange={togglePage} aria-label="全选本页" title="全选本页" />
+                </th>
+              )}
               <th className="px-3 py-2 text-center w-14">排名</th>
               <th className="px-3 py-2 text-left">商品</th>
+              {shops.length > 0 && <th className="px-3 py-2 text-left">店铺上架</th>}
               <th className="px-3 py-2 text-right">当前库存</th>
               <th className="px-3 py-2 text-right">采购价</th>
               {WINDOWS.map(n => (
@@ -152,6 +224,7 @@ function RankTable({ rows, days, sym, link }) {
           <tbody>
             {rows.map(r => (
               <tr key={r.code} className="border-t">
+                {pick && <td className="px-3 py-2">{box(r)}</td>}
                 <td className="px-3 py-2 text-center font-bold text-gray-400 tabular-nums">{r.rank}</td>
                 <td className="px-3 py-2">
                   <Link to={link(r)} className="flex items-center gap-3 group">
@@ -162,6 +235,7 @@ function RankTable({ rows, days, sym, link }) {
                     </div>
                   </Link>
                 </td>
+                {shops.length > 0 && <td className="px-3 py-2"><ListedChips listed={r.listed} shops={shops} /></td>}
                 <td className="px-3 py-2 text-right tabular-nums">{r.stock ?? '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{r.price != null ? `${sym}${r.price.toFixed(2)}` : '—'}</td>
                 {WINDOWS.map(n => (

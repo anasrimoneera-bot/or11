@@ -202,7 +202,7 @@ export default function Catalog() {
     return (
       <div className="space-y-4">
         <div className="flex items-center gap-3 flex-wrap">{title}{viewTabs}</div>
-        <BestsellerPanel source="droplj" countries={countries} currency={currencySymbol}
+        <BestsellerPanel source="droplj" countries={countries} currency={currencySymbol} shelf
           detailHref={(sku, cc) => `${base}/${cc}/${encodeURIComponent(sku)}`} />
       </div>
     );

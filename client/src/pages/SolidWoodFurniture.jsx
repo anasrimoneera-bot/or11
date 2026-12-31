@@ -96,7 +96,7 @@ export default function SolidWoodFurniture() {
     return (
       <div className="space-y-4">
         {header}
-        <BestsellerPanel source="drophw" countries={BEST_COUNTRIES} currency={{ 美国: '$', 英国: '£' }}
+        <BestsellerPanel source="drophw" countries={BEST_COUNTRIES} currency={{ 美国: '$', 英国: '£' }} shelf
           detailHref={(sku, cc) => `${detailBase}/${cc}/${encodeURIComponent(sku)}`} />
       </div>
     );
