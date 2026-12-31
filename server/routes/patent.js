@@ -1,16 +1,46 @@
-// 外观专利检测（DropLJ 商品详情页，月亮树以图检索主图）：管理员发起（每次扣月亮树 200 积分），
+// 外观专利检测（DropLJ / DropHR 商品详情页，月亮树以图检索主图）：管理员发起（每次扣月亮树 200 积分），
 // 结果按商品保存，所有登录用户都能看；同一商品检测过就不再自动扣费，要重新检测得管理员手动点。
 const express = require('express');
 const axios = require('axios');
 const db = require('../db');
 const { authRequired, adminRequired, permRequired } = require('../middleware/auth');
 const moon = require('../moonPatent');
+const hr = require('../homeroots');
 const { resolveCountry, findItem } = require('./catalog');
 
 const router = express.Router();
 router.use(authRequired);
 
-const SOURCE = 'droplj';
+// 能检测的来源：find(country, code) → { images（第一张 = 详情页主图）, name } 或 null
+const Q_HR = db.prepare('SELECT title, images FROM homeroots_products WHERE ocid = ?');
+const SOURCES = {
+  droplj: {
+    find: (country, code) => { const r = findItem(country, code); return r && { images: r.images, name: r.title || r.name }; },
+  },
+  drophr: {
+    find: (country, code) => {
+      const p = Q_HR.get(hr.ocidOf(code));
+      if (!p) return null;
+      let images = [];
+      try { images = JSON.parse(p.images || '[]'); } catch { images = []; }
+      return { images: images.filter(u => typeof u === 'string' && u), name: p.title };
+    },
+  },
+};
+// 请求里的 source / country / code → 统一成存库用的键；DropHR 只有美国，SKU 统一成 HR + ocid
+function target(q) {
+  const source = Object.hasOwn(SOURCES, q?.source) ? q.source : 'droplj';
+  const country = resolveCountry(q?.country);
+  let code = String(q?.code || '').trim();
+  if (!country || !code) return null;
+  if (source === 'drophr') {
+    const ocid = hr.ocidOf(code);
+    if (ocid == null || country !== hr.COUNTRY) return null;
+    code = hr.skuOf(ocid);
+  }
+  return { source, country, code };
+}
+
 const POLL_GAP_MS = Number(process.env.MOON_POLL_GAP_MS ?? 5000); // 同一任务两次查结果的最短间隔
 const STALE_PENDING_MS = 10 * 60 * 1000;                           // 分析超过 10 分钟还没结果，允许重新提交
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -74,28 +104,26 @@ async function poll(row) {
 }
 
 router.get('/check', async (req, res) => {
-  const country = resolveCountry(req.query.country);
-  const code = String(req.query.code || '').trim();
-  if (!country || !code) return res.status(400).json({ error: '参数错误' });
-  let row = Q_GET.get(SOURCE, country, code);
+  const t = target(req.query);
+  if (!t) return res.status(400).json({ error: '参数错误' });
+  let row = Q_GET.get(t.source, t.country, t.code);
   if (row?.status === 'pending' && row.patent_id && moon.hasApi()) {
     await poll(row);
-    row = Q_GET.get(SOURCE, country, code);
+    row = Q_GET.get(t.source, t.country, t.code);
   }
   res.json({
     check: view(row, !!req.user.is_admin),
     can_run: !!req.user.is_admin,
     configured: moon.hasApi(),
-    countries: moon.COUNTRY_CODES[country] || null,
+    countries: moon.COUNTRY_CODES[t.country] || null,
   });
 });
 
 // 翻页看全部结果（按相似度排名，offset 从 0 开始）
 router.get('/check/hits', (req, res) => {
-  const country = resolveCountry(req.query.country);
-  const code = String(req.query.code || '').trim();
-  if (!country || !code) return res.status(400).json({ error: '参数错误' });
-  const row = Q_GET.get(SOURCE, country, code);
+  const t = target(req.query);
+  if (!t) return res.status(400).json({ error: '参数错误' });
+  const row = Q_GET.get(t.source, t.country, t.code);
   const offset = Math.max(Math.floor(Number(req.query.offset) || 0), 0);
   const limit = Math.min(Math.max(Math.floor(Number(req.query.limit) || HITS_PAGE), 1), 100);
   if (row?.status !== 'done') return res.json({ offset, saved: 0, rows: [] });
@@ -129,46 +157,46 @@ async function downloadImage(url) {
 }
 
 // 新任务替换这个商品之前的检测和结果
-const startCheck = db.transaction((country, code, imageUrl, countries, patentId, userId) => {
+const startCheck = db.transaction(({ source, country, code }, imageUrl, countries, patentId, userId) => {
   const t = now();
-  Q_CLEAR_HITS.run(SOURCE, country, code);
+  Q_CLEAR_HITS.run(source, country, code);
   db.prepare(`INSERT INTO patent_checks (source, country, code, image_url, countries, patent_id, status, created_by, created_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
               ON CONFLICT(source, country, code) DO UPDATE SET image_url = excluded.image_url, countries = excluded.countries,
                 patent_id = excluded.patent_id, status = 'pending', total = NULL, top_score = NULL, saved = NULL, error = NULL,
                 created_by = excluded.created_by, created_at = excluded.created_at, polled_at = NULL, updated_at = excluded.updated_at`)
-    .run(SOURCE, country, code, imageUrl, countries, patentId, userId, t, t);
+    .run(source, country, code, imageUrl, countries, patentId, userId, t, t);
 });
 
 // 发起检测（扣月亮树 200 积分）：检测过的要带 force 才重新检测；正在提交 / 分析中的不重复提交
 const submitting = new Set();
 router.post('/check', adminRequired, async (req, res) => {
-  const country = resolveCountry(req.body?.country);
-  const code = String(req.body?.code || '').trim();
-  if (!country || !code) return res.status(400).json({ error: '参数错误' });
+  const tg = target(req.body);
+  if (!tg) return res.status(400).json({ error: '参数错误' });
+  const { country, code } = tg;
   if (!moon.hasApi()) return res.status(400).json({ error: '还没配置月亮树 API Key（系统设置 → 外观专利检测）' });
   const countries = moon.COUNTRY_CODES[country];
   if (!countries) return res.status(400).json({ error: `${country} 暂不支持专利检测` });
-  const existing = Q_GET.get(SOURCE, country, code);
+  const existing = Q_GET.get(tg.source, country, code);
   if (existing?.status === 'pending' && Date.now() - Date.parse(existing.created_at) < STALE_PENDING_MS) {
     return res.status(409).json({ error: '这个商品正在检测中，请稍后查看结果' });
   }
   if (existing?.status === 'done' && req.body?.force !== true) {
     return res.status(409).json({ error: '这个商品已经检测过，要重新检测请点「重新检测」' });
   }
-  const item = findItem(country, code);
+  const item = SOURCES[tg.source].find(country, code);
   if (!item) return res.status(404).json({ error: '商品不存在' });
   const imageUrl = item.images[0];
   if (!imageUrl) return res.status(400).json({ error: '这个商品没有主图，不能检测' });
 
-  const key = `${country}|${code}`;
+  const key = `${tg.source}|${country}|${code}`;
   if (submitting.has(key)) return res.status(409).json({ error: '正在提交，请稍后' });
   submitting.add(key);
   try {
     const img = await downloadImage(imageUrl);
-    const patentId = await moon.submit({ ...img, filename: `${code}.${img.ext}`, countries, name: `${code} ${item.title || item.name || ''}`.trim() });
-    startCheck.immediate(country, code, imageUrl, countries, patentId, req.user.id);
-    res.json({ check: view(Q_GET.get(SOURCE, country, code), true) });
+    const patentId = await moon.submit({ ...img, filename: `${code}.${img.ext}`, countries, name: `${code} ${item.name || ''}`.trim() });
+    startCheck.immediate(tg, imageUrl, countries, patentId, req.user.id);
+    res.json({ check: view(Q_GET.get(tg.source, country, code), true) });
   } catch (e) {
     res.status(e.status || 502).json({ error: e.message });
   } finally {

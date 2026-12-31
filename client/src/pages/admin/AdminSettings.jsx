@@ -753,7 +753,7 @@ function PatentApiCard() {
       <div className="border-b pb-3">
         <div className="font-semibold">🛡️ 外观专利检测（月亮树）</div>
         <div className="text-xs text-gray-500 mt-1">
-          填月亮树的 API Key 后，管理员可以在 DropLJ 商品详情页用主图检索该国家的外观专利（每次扣月亮树 200 积分）。
+          填月亮树的 API Key 后，管理员可以在 DropLJ / DropHR 商品详情页用主图检索该国家的外观专利（每次扣月亮树 200 积分）。
           结果按商品保存，分销商打开详情页也能看到。
         </div>
       </div>
