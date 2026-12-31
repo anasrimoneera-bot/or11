@@ -49,7 +49,9 @@ const now = () => new Date().toISOString();
 const Q_GET = db.prepare(`SELECT c.*, COALESCE(u.display_name, u.username) AS created_by_name
   FROM patent_checks c LEFT JOIN users u ON u.id = c.created_by WHERE c.source = ? AND c.country = ? AND c.code = ?`);
 const Q_COUNT = db.prepare("SELECT COUNT(*) AS total, IFNULL(SUM(status = 'done'), 0) AS done FROM patent_checks");
-const HITS_PAGE = 20;
+const HITS_PAGE = 24;
+// 结果格式版本：2 = 图片补全成完整地址、带全部视图。旧版本的检测打开时免费重新取一次结果（不重新检测、不扣费）
+const HITS_V = 2;
 const Q_HITS = db.prepare('SELECT hit FROM patent_check_hits WHERE source = ? AND country = ? AND code = ? AND rank > ? ORDER BY rank LIMIT ?');
 const hitsOf = (row, offset, limit) => Q_HITS.all(row.source, row.country, row.code, offset, limit).map(r => JSON.parse(r.hit));
 const Q_CLEAR_HITS = db.prepare('DELETE FROM patent_check_hits WHERE source = ? AND country = ? AND code = ?');
@@ -73,12 +75,13 @@ const saveDone = db.transaction((row, r) => {
   if (cur?.patent_id !== row.patent_id) return;
   Q_CLEAR_HITS.run(row.source, row.country, row.code);
   r.rows.forEach((h, i) => Q_ADD_HIT.run(row.source, row.country, row.code, i + 1, JSON.stringify(h)));
-  db.prepare(`UPDATE patent_checks SET status = 'done', total = ?, top_score = ?, saved = ?, error = NULL, updated_at = ?
+  db.prepare(`UPDATE patent_checks SET status = 'done', total = ?, top_score = ?, saved = ?, hits_v = ?, error = NULL, updated_at = ?
               WHERE source = ? AND country = ? AND code = ?`)
-    .run(r.total, r.rows[0]?.score ?? null, r.rows.length, now(), row.source, row.country, row.code);
+    .run(r.total, r.rows[0]?.score ?? null, r.rows.length, HITS_V, now(), row.source, row.country, row.code);
 });
 
-// 分析中的任务：最多每 POLL_GAP_MS 查一次月亮树。只更新还是同一个任务的行（期间重新检测过就不覆盖）
+// 分析中的任务 / 旧格式的结果：最多每 POLL_GAP_MS 查一次月亮树。只更新还是同一个任务的行（期间重新检测过就不覆盖）。
+// 旧结果重新取失败时保留旧结果，月亮树明确报错就不再重取
 const polling = new Set();
 async function poll(row) {
   const key = `${row.source}|${row.country}|${row.code}`;
@@ -90,13 +93,14 @@ async function poll(row) {
     db.prepare(`UPDATE patent_checks SET polled_at = ? ${where}`).run(now(), ...ids);
     const r = await moon.results(row.patent_id);
     if (r.pending) {
-      db.prepare(`UPDATE patent_checks SET error = NULL ${where}`).run(...ids);
+      if (row.status === 'pending') db.prepare(`UPDATE patent_checks SET error = NULL ${where}`).run(...ids);
       return;
     }
     saveDone.immediate(row, r);
   } catch (e) {
     // 网络 / 限速 / Key 问题：任务还在，记下原因下次再查；月亮树说分析失败才算失败
-    if (e.transient) db.prepare(`UPDATE patent_checks SET error = ? ${where}`).run(e.message, ...ids);
+    if (row.status === 'done') { if (!e.transient) db.prepare(`UPDATE patent_checks SET hits_v = ? ${where}`).run(HITS_V, ...ids); }
+    else if (e.transient) db.prepare(`UPDATE patent_checks SET error = ? ${where}`).run(e.message, ...ids);
     else db.prepare(`UPDATE patent_checks SET status = 'failed', error = ?, updated_at = ? ${where}`).run(e.message, now(), ...ids);
   } finally {
     polling.delete(key);
@@ -107,7 +111,8 @@ router.get('/check', async (req, res) => {
   const t = target(req.query);
   if (!t) return res.status(400).json({ error: '参数错误' });
   let row = Q_GET.get(t.source, t.country, t.code);
-  if (row?.status === 'pending' && row.patent_id && moon.hasApi()) {
+  const stale = row?.status === 'done' && (row.hits_v || 1) < HITS_V;
+  if ((row?.status === 'pending' || stale) && row.patent_id && moon.hasApi()) {
     await poll(row);
     row = Q_GET.get(t.source, t.country, t.code);
   }

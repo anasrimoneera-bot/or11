@@ -97,10 +97,14 @@ async function results(patentId, cap = MAX_HITS) {
   return { pending: false, total: Math.max(first.total, rows.length), rows: rows.slice(0, cap) };
 }
 
+// HTTP 接口给的图片是相对路径（MCP 文档：补全为 https://img.moonstatistics.com/ 开头）
+const IMG_BASE = 'https://img.moonstatistics.com/';
 const absUrl = (u) => {
   const s = String(u || '').trim();
+  if (!s) return null;
   if (/^https?:\/\//i.test(s)) return s;
-  return s.startsWith('//') ? `https:${s}` : null;
+  if (s.startsWith('//')) return `https:${s}`;
+  return IMG_BASE + s.replace(/^\/+/, '');
 };
 // 相似度统一成 0 ~ 1（有的接口给百分数）
 const toScore = (v) => {
@@ -108,19 +112,23 @@ const toScore = (v) => {
   if (!Number.isFinite(n) || v === null || v === '') return null;
   return n > 1 ? n / 100 : n;
 };
+const textOf = (v) => (Array.isArray(v) ? v.filter(Boolean).join(', ') : v) || null;
 function toHit(p) {
-  const imgs = Array.isArray(p.img_paths) ? p.img_paths : [];
+  // 外观专利一般有好几个视图：第一张放卡片上，全部给放大查看（最多 12 张）
+  const images = [...new Set([p.first_img_path, ...(Array.isArray(p.img_paths) ? p.img_paths : []), p.thumbnail].map(absUrl).filter(Boolean))].slice(0, 12);
   return {
     doc_id: p.doc_id || p.filename || null,
     title: p.invention_title || null,
-    owner: p.assignees_orgname || null,
+    owner: textOf(p.assignees_orgname),
     status: p.current_status || p.status || null,
     publication_date: p.publication_date || null,
     registration_date: p.registration_date || null,
     expiration_date: p.expiration_date || null,
-    locarno: p.locarno_class || null,
+    locarno: textOf(p.locarno_class),
+    sites: textOf(p.active_sites),
     score: toScore(p.similar_doc_id_rating),
-    image: absUrl(p.first_img_path) || absUrl(p.thumbnail) || absUrl(imgs[0]),
+    image: images[0] || null,
+    images,
   };
 }
 
