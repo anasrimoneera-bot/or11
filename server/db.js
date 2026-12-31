@@ -539,6 +539,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS patent_checks (
   updated_at TEXT,
   PRIMARY KEY (source, country, code)
 )`);
+// hits_v：存结果时的格式版本（routes/patent.js 的 HITS_V），旧版本的结果打开时免费重新取一次
+if (!db.prepare('PRAGMA table_info(patent_checks)').all().some(c => c.name === 'hits_v')) {
+  db.exec('ALTER TABLE patent_checks ADD COLUMN hits_v INTEGER');
+}
 db.exec(`CREATE TABLE IF NOT EXISTS patent_check_hits (
   source TEXT NOT NULL,
   country TEXT NOT NULL,

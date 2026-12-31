@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../api';
-import CopyButton from './CopyButton.jsx';
+import PatentResults from './PatentResults.jsx';
 
 // 外观专利检测（月亮树以图检索主图）：管理员点检测（扣 200 积分），结果按商品保存；分销商只看已有结果
 const SITE = { US: '美国', GB: '英国', DE: '德国', FR: '法国', IT: '意大利', ES: '西班牙', EM: '欧盟' };
 const siteLabel = (codes) => String(codes || '').split(',').filter(Boolean).map(c => SITE[c] || c).join(' + ');
-const pct = (s) => (s == null ? '—' : `${Math.round(s * 100)}%`);
-const tone = (s) => (s >= 0.85 ? 'bg-red-50 text-red-700' : s >= 0.7 ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-600');
 const STALE_MS = 10 * 60 * 1000; // 与 server/routes/patent.js 一致：分析超过 10 分钟可以重新提交
-const PAGE_SIZE = 20;            // 与 server/routes/patent.js 的 HITS_PAGE 一致（第一页随检测结果返回）
 
 // source：droplj / drophr（DropHR 只有美国，country 传 美国）
 export default function PatentCheck({ source = 'droplj', country, code }) {
@@ -73,71 +70,13 @@ export default function PatentCheck({ source = 'droplj', country, code }) {
         </div>
       )}
       {c?.status === 'failed' && <div className="text-sm text-red-600">检测失败：{c.error}</div>}
-      {c?.status === 'done' && <Results key={c.created_at} c={c} source={source} country={country} code={code} />}
+      {c?.status === 'done' && <PatentResults key={`${c.created_at}|${c.updated_at}`} c={c} source={source} country={country} code={code} />}
       {err && <div className="text-sm text-red-600">{err}</div>}
       {c && (
         <div className="text-xs text-gray-400 flex items-center gap-2 flex-wrap border-t pt-2">
-          {c.image_url && <img src={c.image_url} alt="" className="w-8 h-8 object-contain rounded bg-gray-50" />}
+          {c.image_url && <img src={c.image_url} alt="" className="w-12 h-12 object-contain rounded bg-gray-50 border" />}
           <span>检测的是主图 · 检索{siteLabel(c.countries)} · {new Date(c.created_at).toLocaleString()}{c.created_by_name ? ` · ${c.created_by_name}` : ''}</span>
           <span>相似度仅供参考，是否侵权需要人工比对外观</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// 全部结果按相似度从高到低分页（第一页随检测结果一起返回，后面的页向服务端取）
-function Results({ c, source, country, code }) {
-  const [page, setPage] = useState(0);
-  const [rows, setRows] = useState(c.results);
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState('');
-  useEffect(() => {
-    if (page === 0) { setRows(c.results); setErr(''); return; }
-    let alive = true;
-    setLoading(true);
-    api.get('/patent/check/hits', { params: { source, country, code, offset: page * PAGE_SIZE, limit: PAGE_SIZE } })
-      .then(r => { if (alive) { setRows(r.data.rows); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.response?.data?.error || '加载失败'); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [page, c, source, country, code]);
-
-  if (!c.results.length) return <div className="text-sm text-green-700">✓ 没有找到相近的外观专利</div>;
-  const pages = Math.max(1, Math.ceil(c.saved / PAGE_SIZE));
-  return (
-    <div className="space-y-2">
-      <div className="text-sm text-gray-700">
-        找到 <b>{c.total}</b> 个相近的外观专利，最高相似度 <span className={`px-1.5 py-0.5 rounded font-semibold ${tone(c.top_score)}`}>{pct(c.top_score)}</span>
-        {c.total > c.saved && <span className="text-gray-400">（保存了最相近的 {c.saved} 个）</span>}
-      </div>
-      {err && <div className="text-sm text-red-600">{err}</div>}
-      <div className={`divide-y border rounded-lg ${loading ? 'opacity-50' : ''}`}>
-        {rows.map((p, i) => (
-          <div key={`${p.doc_id}-${i}`} className="flex items-center gap-3 p-2">
-            <span className="w-8 shrink-0 text-center text-xs text-gray-400 tabular-nums">{page * PAGE_SIZE + i + 1}</span>
-            <div className="w-14 h-14 shrink-0 rounded bg-gray-50 overflow-hidden flex items-center justify-center text-gray-300">
-              {p.image ? <img src={p.image} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} /> : '—'}
-            </div>
-            <div className="flex-1 min-w-0 text-sm">
-              <div className="flex items-center gap-1 font-mono text-gray-900">
-                <span className="select-all">{p.doc_id || '—'}</span>
-                {p.doc_id && <CopyButton text={p.doc_id} title="复制专利号" />}
-              </div>
-              <div className="text-gray-700 truncate" title={p.title || ''}>{p.title || '—'}</div>
-              <div className="text-xs text-gray-500">
-                {[p.owner, p.status, p.publication_date && `公开 ${p.publication_date}`, p.expiration_date && `到期 ${p.expiration_date}`].filter(Boolean).join(' · ')}
-              </div>
-            </div>
-            <span className={`shrink-0 text-xs font-semibold px-2 py-1 rounded ${tone(p.score)}`} title="相似度">{pct(p.score)}</span>
-          </div>
-        ))}
-      </div>
-      {pages > 1 && (
-        <div className="flex items-center justify-center gap-2 text-sm">
-          <button type="button" className="btn btn-ghost py-1" disabled={page === 0 || loading} onClick={() => setPage(p => p - 1)}>上一页</button>
-          <span className="tabular-nums">{page + 1} / {pages}</span>
-          <button type="button" className="btn btn-ghost py-1" disabled={page + 1 >= pages || loading} onClick={() => setPage(p => p + 1)}>下一页</button>
         </div>
       )}
     </div>

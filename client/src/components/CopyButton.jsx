@@ -14,21 +14,25 @@ function legacyCopy(text) {
   return ok;
 }
 
+// 复制到剪贴板，成功返回 true。浏览器不让用剪贴板接口（非 https / 没权限）时用老办法，再不行就弹框让人手动复制
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    if (legacyCopy(text)) return true;
+    window.prompt('复制下面的内容：', text);
+    return false;
+  }
+}
+
 // 复制一段文字到剪贴板（类目英文名等），点完显示「已复制」；不会触发外层的点击（如选中分类）
 export default function CopyButton({ text, title = '复制', className = '' }) {
   const [done, setDone] = useState(false);
   const copy = async (e) => {
     e.preventDefault();
     e.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // 浏览器不让用剪贴板接口（非 https / 没权限）：用老办法复制，再不行就弹框让人手动复制
-      if (!legacyCopy(text)) {
-        window.prompt('复制下面的内容：', text);
-        return;
-      }
-    }
+    if (!(await copyText(text))) return;
     setDone(true);
     setTimeout(() => setDone(false), 1500);
   };
