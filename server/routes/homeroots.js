@@ -32,10 +32,20 @@ const priced = (p, factor) => { const c = hr.costOf(p); return c != null ? toPri
 
 // 分类导航：HomeRoots 分类树（同步时存表）+ 每个分类的产品数（含下级，往上逐级加）；只返回有产品的分类
 const Q_CATS = db.prepare('SELECT c_id AS id, name, parent FROM homeroots_categories WHERE active = 1');
-// 只算在售的（在最近一份库存价格 feed 里的）
-const Q_CAT_COUNTS = db.prepare(`SELECT category_id AS id, COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock
+// 同一组父子变体算一个产品；没有父子的单品自己算一个
+const FAM = "COALESCE(family, 'o:' || ocid)";
+// 只算在售的（在最近一份库存价格 feed 里的）。total / in_stock = SKU 数，groups = 产品数（按父子合并）
+const Q_CAT_COUNTS = db.prepare(`SELECT category_id AS id, COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock, COUNT(DISTINCT ${FAM}) AS groups
   FROM homeroots_products WHERE active = 1 AND category_id IS NOT NULL GROUP BY category_id`);
-const Q_ALL_COUNT = db.prepare('SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products WHERE active = 1');
+const Q_ALL_COUNT = db.prepare(`SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock, COUNT(DISTINCT ${FAM}) AS groups
+  FROM homeroots_products WHERE active = 1`);
+// 计数只在导入 feed 后才变：按最近一次导入缓存
+let countCache = null;
+function counts() {
+  const key = hr.dataVersion();
+  if (!countCache || countCache.key !== key) countCache = { key, all: Q_ALL_COUNT.get(), cats: Q_CAT_COUNTS.all() };
+  return countCache;
+}
 // 分类中文名：BOSS 手工改的优先，其次内置译名；都没有返回 null（页面显示英文）
 const Q_ZH = db.prepare('SELECT c_id, zh FROM homeroots_category_zh');
 const zhMap = () => new Map(Q_ZH.all().map(r => [r.c_id, r.zh]));
@@ -43,14 +53,16 @@ const zhOf = (id, overrides) => overrides.get(id) || CATEGORY_ZH[id] || null;
 
 router.get('/categories', (req, res) => {
   const overrides = zhMap();
-  const byId = new Map(Q_CATS.all().map(c => [c.id, { ...c, zh: zhOf(c.id, overrides), total: 0, in_stock: 0 }]));
-  for (const r of Q_CAT_COUNTS.all()) {
+  const c = counts();
+  const byId = new Map(Q_CATS.all().map(x => [x.id, { ...x, zh: zhOf(x.id, overrides), total: 0, in_stock: 0, groups: 0 }]));
+  for (const r of c.cats) {
     for (let n = byId.get(r.id), depth = 0; n && depth < 10; n = byId.get(n.parent), depth++) {
       n.total += r.total;
       n.in_stock += r.in_stock;
+      n.groups += r.groups;
     }
   }
-  res.json({ ...Q_ALL_COUNT.get(), categories: [...byId.values()].filter(c => c.total > 0) });
+  res.json({ ...c.all, categories: [...byId.values()].filter(x => x.total > 0) });
 });
 
 // 某个分类及其全部下级的 c_id（产品挂在最底层分类上）
@@ -89,15 +101,57 @@ router.get('/products', (req, res) => {
   }
   if (q) { conds.push('(sku LIKE ? OR title LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
   const where = `WHERE ${conds.join(' AND ')}`;
-  const total = db.prepare(`SELECT COUNT(*) AS c FROM homeroots_products ${where}`).get(...args).c;
-  const rows = db.prepare(`SELECT sku, title, stock, images, price, sales_price, sales_start, sales_end, shipping_cost
-    FROM homeroots_products ${where} ORDER BY ocid LIMIT ? OFFSET ?`).all(...args, limit, offset);
   const factor = priceFactor(hr.COUNTRY, req.user.id);
-  res.json({
-    total,
-    rows: rows.map(p => ({ sku: p.sku, title: p.title, stock: p.stock, image_url: hr.firstImage(p.images), price: priced(p, factor) })),
-  });
+  const card = (p) => ({ sku: p.sku, title: p.title, stock: p.stock, image_url: hr.firstImage(p.images), price: priced(p, factor) });
+  if (req.query.group !== '1') {
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM homeroots_products ${where}`).get(...args).c;
+    const rows = db.prepare(`SELECT sku, title, stock, images, price, sales_price, sales_start, sales_end, shipping_cost
+      FROM homeroots_products ${where} ORDER BY ocid LIMIT ? OFFSET ?`).all(...args, limit, offset);
+    return res.json({ grouped: false, total, sku_total: total, rows: rows.map(card) });
+  }
+  res.json(groupedPage(where, args, limit, offset, card, factor));
 });
+
+// 按父子关系合并（同 DropLJ）：同一组子体一张卡片，代表 = 这组在当前筛选范围里编号最小的那个
+// （「只看有库存 / 分类 / 搜索」都按组里有一个符合就显示）；卡片的款数、价格区间、库存合计、款式按整组在售的子体算
+const Q_MEMBERS = (n) => db.prepare(`SELECT p.family, p.sku, p.stock, p.price, p.sales_price, p.sales_start, p.sales_end, p.shipping_cost, f.variants
+  FROM homeroots_products p LEFT JOIN homeroots_families f ON f.ocid = p.ocid
+  WHERE p.family IN (${Array(n).fill('?').join(',')}) AND p.active = 1 ORDER BY p.ocid`);
+// 产品数 / SKU 数和这一页在同一次扫描里算（搜索标题要扫全表，不再单独数一遍）
+function groupedPage(where, args, limit, offset, card, factor) {
+  const page = db.prepare(`SELECT fam, rep, COUNT(*) OVER () AS total, SUM(n) OVER () AS skus FROM (
+      SELECT ${FAM} AS fam, MIN(ocid) AS rep, COUNT(*) AS n FROM homeroots_products ${where} GROUP BY fam)
+    ORDER BY rep LIMIT ? OFFSET ?`).all(...args, limit, offset);
+  const { total, skus } = page.length ? page[0]
+    : db.prepare(`SELECT COUNT(DISTINCT ${FAM}) AS total, COUNT(*) AS skus FROM homeroots_products ${where}`).get(...args);
+  const reps = page.length
+    ? new Map(db.prepare(`SELECT ocid, sku, title, stock, images, price, sales_price, sales_start, sales_end, shipping_cost
+        FROM homeroots_products WHERE ocid IN (${page.map(() => '?').join(',')})`).all(...page.map(r => r.rep)).map(p => [p.ocid, p]))
+    : new Map();
+  const fams = page.map(r => r.fam).filter(f => !f.startsWith('o:'));
+  const members = new Map();
+  if (fams.length) for (const m of Q_MEMBERS(fams.length).all(...fams)) {
+    if (!members.has(m.family)) members.set(m.family, []);
+    members.get(m.family).push(m);
+  }
+  const rows = page.map(({ fam, rep }) => {
+    const p = reps.get(rep);
+    const vs = members.get(fam) || [p];
+    if (vs.length <= 1) return { ...card(p), variants: 1 };
+    const prices = vs.map(v => priced(v, factor)).filter(v => v != null);
+    const labels = [...new Set(vs.map(v => parse(v.variants, [])[0]?.value).filter(Boolean))];
+    return {
+      ...card(p),
+      price: prices.length ? Math.min(...prices) : null,
+      price_max: prices.length ? Math.max(...prices) : null,
+      stock: vs.reduce((s, v) => s + (Number(v.stock) || 0), 0),
+      variants: vs.length,
+      in_stock_variants: vs.filter(v => v.stock > 0).length,
+      labels: labels.slice(0, 8),
+    };
+  });
+  return { grouped: true, total, sku_total: skus, rows };
+}
 
 // 同一组父子变体（parent_child feed）里在售的全部款式；只有自己一个就不返回
 const Q_FAMILY = db.prepare(`SELECT p.ocid, p.sku, p.title, p.stock, p.images, p.price, p.sales_price, p.sales_start, p.sales_end, p.shipping_cost, f.variants

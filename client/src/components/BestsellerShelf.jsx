@@ -66,8 +66,12 @@ export function PickBar({ country, count, allMode, total, shopsCount, picking, o
   }
   return (
     <div className="bg-white rounded-xl shadow px-3 py-2 flex items-center gap-3 flex-wrap text-sm">
-      <span className="text-gray-600">{allMode ? `已选全部 ${total} 个爆款` : `已选 ${count} 个爆款`}</span>
-      {!allMode && total > 0 && <button type="button" className="text-xs text-brand hover:underline" onClick={onSelectAll}>选中全部 {total} 个</button>}
+      <span className="text-gray-600">{allMode ? `已选符合条件的全部 ${total} 个爆款` : `已选 ${count} 个爆款`}</span>
+      {!allMode && total > 0 && (
+        <button type="button" className="btn btn-ghost border text-xs py-1 px-2" onClick={onSelectAll} title="按上面的天数、至少减少几件、是否排除库存为 0 选中全部（不只是这一页）">
+          ☑️ 选中符合条件的全部 {total} 个
+        </button>
+      )}
       {(allMode || count > 0) && <button type="button" className="text-xs text-gray-500 hover:underline" onClick={onClear}>清空</button>}
       {withFamily != null && (
         <label className="inline-flex items-center gap-1 text-xs text-gray-600 cursor-pointer ml-auto" title="选中的爆款有父子变体（同一 F-SKU）时，同组的其他子体也一起放进选品码（店铺已上架的照样跳过）">

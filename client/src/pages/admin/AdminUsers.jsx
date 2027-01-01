@@ -271,29 +271,49 @@ function MarkupModal({ user, onClose, onDone }) {
   );
 }
 
-// 设置账户有效期（仅 BOSS）：从现在起有效 N 天；到期未续期则无法登录。也可设为不限期
+// 设置账户有效期（仅 BOSS）：续期 = 在现在的到期时间上再加 N 天（已到期 / 不限期的从现在起算），
+// 或者从现在起有效 N 天；自动算出新的到期时间。到期未续期则无法登录。也可设为不限期
 function ExpiryModal({ user, onClose, onDone }) {
   const [days, setDays] = useState('');
+  const active = !!user.expires_at && Date.parse(user.expires_at) > Date.now();
+  const [mode, setMode] = useState(active ? 'extend' : 'from_now');
   const save = async (value) => {
     if (value !== null && (value === '' || !(Number(value) >= 0))) return alert('请输入有效天数');
     try {
-      await api.put(`/admin/users/${user.id}/expiry`, { days: value === null ? null : Number(value) });
+      await api.put(`/admin/users/${user.id}/expiry`, { days: value === null ? null : Number(value), mode });
       onDone();
     } catch (e) { alert(e.response?.data?.error || '保存失败'); }
   };
   const cur = expiryInfo(user.expires_at);
-  const preview = days !== '' && Number(days) >= 0 ? new Date(Date.now() + Number(days) * 86400000).toLocaleString() : null;
+  // 和服务端同一个算法：续期从现在的到期时间起加，已到期 / 不限期从现在起加
+  const base = mode === 'extend' && active ? Date.parse(user.expires_at) : Date.now();
+  const preview = days !== '' && Number(days) >= 0 ? new Date(base + Number(days) * 86400000) : null;
+  const left = preview ? Math.ceil((preview.getTime() - Date.now()) / 86400000) : null;
   return (
     <Modal title={`账户有效期 - ${user.username}`} onClose={onClose}>
       <div className="bg-blue-50 rounded p-3 mb-3 text-sm">当前：<b className={cur.cls}>{cur.text}</b></div>
-      <label className="text-sm">有效天数（从现在起计算）</label>
+      <div className="flex gap-4 mb-2 text-sm">
+        <label className="inline-flex items-center gap-1 cursor-pointer">
+          <input type="radio" name="expiry-mode" checked={mode === 'extend'} onChange={() => setMode('extend')} />
+          续期：在{active ? '现在的到期日' : '今天'}上延长
+        </label>
+        <label className="inline-flex items-center gap-1 cursor-pointer">
+          <input type="radio" name="expiry-mode" checked={mode === 'from_now'} onChange={() => setMode('from_now')} />
+          从今天起重新计算
+        </label>
+      </div>
+      <label className="text-sm">{mode === 'extend' ? '延长天数' : '有效天数（从现在起计算）'}</label>
       <input className="field mb-2" type="number" min="0" step="1" value={days} onChange={e => setDays(e.target.value)} placeholder="例：30" autoFocus />
       <div className="flex flex-wrap gap-2 mb-2">
         {[30, 90, 180, 365].map(d => (
           <button key={d} type="button" onClick={() => setDays(String(d))} className="btn btn-ghost border text-xs py-1 px-2">{d} 天</button>
         ))}
       </div>
-      {preview && <div className="text-xs text-gray-600 mb-2">到期时间：{preview}（到期后未续期将无法登录）</div>}
+      {preview && (
+        <div className="text-xs text-gray-600 mb-2">
+          新的到期时间：<b>{preview.toLocaleString()}</b>（{left > 0 ? `保存后剩余 ${left} 天` : '保存后立即到期'}；到期后未续期将无法登录）
+        </div>
+      )}
       <div className="flex justify-between gap-2 mt-4">
         <button className="btn btn-ghost border text-sm" onClick={() => save(null)}>设为不限期</button>
         <div className="flex gap-2">

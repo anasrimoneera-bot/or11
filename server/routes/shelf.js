@@ -166,8 +166,9 @@ router.post('/bestseller-selections', authRequired, (req, res) => {
   const stores = [...new Set((Array.isArray(req.body?.stores) ? req.body.stores : []).map(s => String(s).trim()).filter(Boolean))].slice(0, 20);
   if (!stores.length) return res.status(400).json({ error: '请选择要生成选品码的店铺' });
 
-  // 只收排名里的 SKU（DropLJ 排名本来就只含可售范围；DropHW 另外要有主图，同产品页随机选品）
-  const ranked = catalog.rankedFor(source, country, days).map(r => r.code);
+  // 只收排名里的 SKU（DropLJ 排名本来就只含可售范围；DropHW 另外要有主图，同产品页随机选品）。
+  // 筛选（至少减少几件 / 排除库存为 0）和页面上一样，all: true = 符合筛选的全部爆款
+  const ranked = catalog.rankedFor(source, country, days, catalog.bestFilters(req.body)).map(r => r.code);
   const wanted = req.body?.all === true ? null : new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map(s => String(s).trim()));
   let candidates = wanted ? ranked.filter(c => wanted.has(c)) : ranked;
   if (source === 'drophw' && candidates.length) {

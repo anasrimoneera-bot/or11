@@ -517,6 +517,14 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
     variants TEXT
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_families_parent ON homeroots_families(parent_sku)');
+  // 产品表上也记一份父体编号（= homeroots_families.parent_sku，没有父子的为 NULL）：按父子合并的列表直接在产品表上分组，
+  // 配合 idx_homeroots_browse 覆盖索引，一页几十毫秒（联表分组要 0.5 秒）
+  if (!cols.has('family')) {
+    db.exec('ALTER TABLE homeroots_products ADD COLUMN family TEXT');
+    db.exec('UPDATE homeroots_products SET family = (SELECT parent_sku FROM homeroots_families f WHERE f.ocid = homeroots_products.ocid) WHERE ocid IN (SELECT ocid FROM homeroots_families)');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_browse ON homeroots_products(active, category_id, stock, family, ocid)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_family ON homeroots_products(family)');
   db.exec(`CREATE TABLE IF NOT EXISTS homeroots_categories (
     c_id INTEGER PRIMARY KEY,
     name TEXT,

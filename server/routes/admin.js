@@ -209,24 +209,28 @@ router.post('/users', (req, res) => {
   res.json({ ok: true, id: info.lastInsertRowid });
 });
 
-// 设置账户有效期（仅 BOSS）：days ≥ 0 → 从现在起有效 days 天；days 为空 / null → 不限期。
+// 设置账户有效期（仅 BOSS）：days 为空 / null → 不限期；mode = 'extend'（续期）→ 在现在的到期时间上再加 days 天
+// （已到期 / 不限期的从现在起算）；否则从现在起有效 days 天。
 // 到期后该账户无法登录，已登录的会话在下一次请求时退出；重新设置天数后立即恢复。
 router.put('/users/:id/expiry', ownerRequired, (req, res) => {
   const raw = req.body?.days;
+  const u = db.prepare('SELECT id, username, display_name, is_owner, expires_at FROM users WHERE id = ?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: '用户不存在' });
+  if (u.is_owner) return res.status(400).json({ error: 'BOSS 账号不设有效期' });
+  const extend = req.body?.mode === 'extend';
   let expiresAt = null;
   if (raw !== null && raw !== undefined && raw !== '') {
     const days = Number(raw);
     if (!isFinite(days) || days < 0 || days > 36500) return res.status(400).json({ error: '有效天数需为 0–36500 的数字' });
-    expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+    const cur = u.expires_at ? Date.parse(u.expires_at) : NaN;
+    const from = extend && cur > Date.now() ? cur : Date.now();
+    expiresAt = new Date(from + days * 86400000).toISOString();
   }
-  const u = db.prepare('SELECT id, username, display_name, is_owner, expires_at FROM users WHERE id = ?').get(req.params.id);
-  if (!u) return res.status(404).json({ error: '用户不存在' });
-  if (u.is_owner) return res.status(400).json({ error: 'BOSS 账号不设有效期' });
   db.prepare('UPDATE users SET expires_at = ? WHERE id = ?').run(expiresAt, u.id);
   const fmt = (v) => (v ? v.slice(0, 16).replace('T', ' ') : '不限期');
   setAudit(res, {
     target_id: String(u.id), target_name: `${u.display_name || ''}（${u.username}）`,
-    summary: `账户有效期：${fmt(u.expires_at)} → ${fmt(expiresAt)}${expiresAt ? `（${Number(raw)} 天）` : ''}`,
+    summary: `账户有效期：${fmt(u.expires_at)} → ${fmt(expiresAt)}${expiresAt ? `（${extend ? '续期' : '从现在起'} ${Number(raw)} 天）` : ''}`,
   });
   res.json({ ok: true, expires_at: expiresAt });
 });
@@ -706,6 +710,23 @@ router.put('/orders/:id/purchase-price', ownerRequired, (req, res) => {
     summary: `订单 ${order.order_no} 用户采购价 ${Number(order.purchase_amount_usd).toFixed(2)} → ${v.toFixed(2)}`,
   });
   res.json({ ok: true, purchase_amount_cny: newCny });
+});
+
+// 仅 BOSS：直接改采购¥（人民币采购价，确认采购时按它从分销商人民币余额扣款）。
+// 和其它改价接口一样只订正记录：已扣过款的订单不补扣 / 退差额；采购(原币)和汇率不动
+router.put('/orders/:id/purchase-cny', ownerRequired, (req, res) => {
+  const v = Number(req.body?.purchase_amount_cny);
+  if (!isFinite(v) || v < 0) return res.status(400).json({ error: '请输入非负数' });
+  const order = db.prepare('SELECT id, order_no, purchase_amount_cny FROM purchase_orders WHERE id = ?').get(req.params.id);
+  if (!order) return res.status(404).json({ error: '订单不存在' });
+  const cny = Math.round(v * 100) / 100;
+  db.prepare('UPDATE purchase_orders SET purchase_amount_cny = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(cny, order.id);
+  setAudit(res, {
+    target_id: String(order.id),
+    target_name: order.order_no,
+    summary: `订单 ${order.order_no} 采购¥ ${(Number(order.purchase_amount_cny) || 0).toFixed(2)} → ${cny.toFixed(2)}`,
+  });
+  res.json({ ok: true, purchase_amount_cny: cny });
 });
 
 // 仅 BOSS：任意订单状态下修改真实成本(原币)，按 真实 ×(1+订单加价%) 重算用户采购价(原币)与采购¥。

@@ -21,6 +21,8 @@ function config() {
   };
 }
 const hasApi = () => !!config().token;
+// 产品数据只在导入 feed 时变：最近一次导入的记录（成功或中途失败都会更新）当缓存键
+const dataVersion = () => getSetting('homeroots_last_feed') || '';
 
 function client() {
   const { token, base } = config();
@@ -123,6 +125,6 @@ function mapOrderStatus(s) {
 }
 
 module.exports = {
-  COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting,
+  COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting, dataVersion,
   createOrder, orderStatus, costOf, splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
 };
