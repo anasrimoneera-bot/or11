@@ -7,8 +7,9 @@ const hr = require('./homeroots');
 const { getSetting, setSetting } = require('./settings');
 const { refundOrderBalance } = require('./orderRefund');
 
-const INTERVAL_MS = Number(process.env.HOMEROOTS_SYNC_INTERVAL_MS) || 3600 * 1000; // 一轮跑完后隔多久再跑
-let job = null; // { status, startedAt, phase, done, total, startedBy }
+// 一次同步跑完后隔多久再跑（每次只查到期的产品：有库存的 2 小时、缺货的 1 天，所以隔得短也不会白查）
+const INTERVAL_MS = Number(process.env.HOMEROOTS_SYNC_INTERVAL_MS) || 30 * 60 * 1000;
+let job = null; // { status, startedAt, startedBy, list, inventory, rate, avg_ms, concurrency }
 
 function lastRun() {
   try { return JSON.parse(getSetting('homeroots_last_sync') || 'null'); } catch { return null; }
@@ -23,12 +24,13 @@ function status() {
 function startSync(startedBy = 'scheduler') {
   if (job) return Promise.resolve({ skipped: true });
   if (!hr.hasApi()) return Promise.resolve({ skipped: true, reason: '未配置 HomeRoots Token' });
-  job = { status: 'running', startedAt: new Date().toISOString(), startedBy, phase: 'list', done: 0, total: null };
+  job = { status: 'running', startedAt: new Date().toISOString(), startedBy, list: null, inventory: null };
   return new Promise((resolve) => {
     const child = fork(path.join(__dirname, 'workers', 'homerootsSync.js'));
     let result = null;
     child.on('message', (m) => {
-      if (m.type === 'progress') Object.assign(job, { phase: m.phase, done: m.done, total: m.total, combo: m.combo ?? null, combos: m.combos ?? null });
+      // 列表和价格库存同时跑：两边的进度 + 速度（次 / 分钟）、平均每个请求多久、当前并发
+      if (m.type === 'progress') Object.assign(job, { list: m.list, inventory: m.inventory, rate: m.rate, avg_ms: m.avg_ms, concurrency: m.concurrency });
       else if (m.type === 'done') result = { ok: true, ...m.result };
       else if (m.type === 'error') result = { ok: false, error: m.error };
     });

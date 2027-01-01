@@ -685,7 +685,7 @@ function HomerootsCard() {
         </label>
         <label className="flex items-center gap-2 self-end pb-2 cursor-pointer">
           <input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} />
-          <span>自动同步（每轮跑完隔 1 小时再跑）</span>
+          <span>自动同步（每次跑完隔 30 分钟再跑）</span>
         </label>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -698,13 +698,7 @@ function HomerootsCard() {
       {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
       <div className="text-xs text-gray-500 space-y-1 border-t pt-3">
         <div>已同步产品 {s.total || 0} 个，有库存 {s.in_stock || 0} 个</div>
-        {s.running && (
-          <div className="text-brand">
-            {s.running.phase === 'list'
-              ? `同步中：产品列表，这次已取 ${s.running.done} 个${s.running.combos ? `（分类 × 等级 已翻完 ${s.running.combo} / ${s.running.combos} 组）` : ''}`
-              : `同步中：价格库存 ${s.running.done}${s.running.total ? ` / ${s.running.total}` : ''}`}
-          </div>
-        )}
+        {s.running && <HrRunning r={s.running} />}
         {last && (
           <div className={last.ok ? '' : 'text-red-600'}>
             上次同步 {new Date(last.finished_at).toLocaleString()}：
@@ -713,9 +707,35 @@ function HomerootsCard() {
           </div>
         )}
         <div className="text-gray-400">
-          每次同步接着上次的进度：产品列表每 24 小时完整翻一轮，没翻完的下次从断开的那一页接着翻；价格库存每次最多查 2 小时，最久没查过的先查。
+          价格库存按需更新：有库存的每 2 小时、缺货的每天、HomeRoots 查不到的每 3 天查一次，没到期的不重复查；产品列表每 24 小时翻一轮，和价格库存同时进行。
+          每次同步最多 1.5 小时，没做完的下次接着做（第一次要补查的多，会分几次做完）。
         </div>
       </div>
+    </div>
+  );
+}
+
+// DropHR 同步中：产品列表和价格库存同时跑，各自的进度 + 速度（homerootsJobs.js 的 job）
+function HrRunning({ r }) {
+  const l = r.list;
+  const inv = r.inventory;
+  return (
+    <div className="text-brand space-y-0.5">
+      {!l && !inv && <div>同步中：准备中…</div>}
+      {l && (
+        <div>
+          同步中 · 产品列表：{l.finished ? '这次的已翻完' : `已翻完 ${l.done} / ${l.combos ?? '?'} 组分类 × 等级`}（这次取了 {l.seen} 个）
+        </div>
+      )}
+      {inv && (
+        <div>
+          同步中 · 价格库存：已更新 {inv.checked} 个{inv.missing ? `（${inv.missing} 个 HomeRoots 查不到）` : ''}
+          {inv.due != null ? `，还有 ${inv.due} 个该更新` : ''}{inv.failed ? `，失败 ${inv.failed} 个` : ''}
+        </div>
+      )}
+      {r.rate != null && (
+        <div className="text-gray-500">速度 {r.rate} 次/分钟 · 平均每次 {r.avg_ms != null ? (r.avg_ms / 1000).toFixed(1) : '?'} 秒 · 同时 {r.concurrency} 个请求</div>
+      )}
     </div>
   );
 }
@@ -733,12 +753,16 @@ function hrSyncSummary(last) {
     if (last.list_failed) t += `，${last.list_failed} 组这次失败、下次再试`;
     parts.push(t);
   }
-  let inv = `价格库存查了 ${last.checked} 个`;
+  let inv = `价格库存更新了 ${last.checked} 个`;
   if (last.missing) inv += `，${last.missing} 个 HomeRoots 查不到（按缺货）`;
   if (last.failed) inv += `，失败 ${last.failed} 个`;
-  if (last.remaining) inv += `，还有 ${last.remaining} 个下次接着查`;
+  inv += last.remaining ? `，还有 ${last.remaining} 个下次接着查` : '，到期的都更新完了';
   parts.push(inv);
   if (last.zeroed) parts.push(`${last.zeroed} 个已下架清 0`);
+  if (last.minutes != null) {
+    parts.push(`用时 ${last.minutes} 分钟，${last.requests} 次请求（平均每次 ${last.avg_ms != null ? (last.avg_ms / 1000).toFixed(1) : '?'} 秒，`
+      + `最多同时 ${last.max_concurrency} 个${last.throttled ? `，被限速 ${last.throttled} 次` : ''}）`);
+  }
   return parts.join('；');
 }
 
