@@ -54,8 +54,10 @@ function apiError(e) {
   const auth = e.response && [401, 403].includes(e.response.status) ? '（Token 无效或没有这个接口的权限）' : '';
   const err = new Error(e.response ? `HomeRoots ${e.response.status}：${msg}${auth}` : `HomeRoots 连接失败：${msg}`);
   err.status = e.response?.status;
-  // 超时 / 断网（没有响应）、限速、服务器临时故障：等一会儿可以再试
+  // 超时 / 断网（没有响应）、限速、服务器临时故障：等一会儿可以再试；限速时按 Retry-After（秒数或时间）等
   err.retryable = !e.response || [408, 429, 500, 502, 503, 504].includes(e.response.status);
+  const ra = e.response?.headers?.['retry-after'];
+  if (ra) err.retryAfterMs = Math.min(10 * 60000, Number(ra) >= 0 ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now()) || 0) || null;
   return err;
 }
 const call = (fn) => fn(client()).then(r => r.data, (e) => { throw apiError(e); });
