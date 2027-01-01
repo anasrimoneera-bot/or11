@@ -507,9 +507,16 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
 (function ensureHomerootsCategories() {
   const cols = new Set(db.prepare('PRAGMA table_info(homeroots_products)').all().map(c => c.name));
   if (!cols.has('category_id')) db.exec('ALTER TABLE homeroots_products ADD COLUMN category_id INTEGER');
-  // 查价格库存时 HomeRoots 返回 404（查不到这个产品）= 1，按缺货处理；查到了 = 0
-  if (!cols.has('inventory_missing')) db.exec('ALTER TABLE homeroots_products ADD COLUMN inventory_missing INTEGER NOT NULL DEFAULT 0');
+  // active = 在最近一份「Inventory & Pricing Feed」里（不在 = HomeRoots 不再代发：产品页不显示、库存清 0，之后的 feed 里又有就恢复）
+  if (!cols.has('active')) db.exec('ALTER TABLE homeroots_products ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
   db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_category ON homeroots_products(category_id)');
+  // 父子变体（parent_child 文件，每次导入整表替换）：同一个 parent_sku = 同一组；variants = 这个子体的款式 [{ type, value }]
+  db.exec(`CREATE TABLE IF NOT EXISTS homeroots_families (
+    ocid INTEGER PRIMARY KEY,
+    parent_sku TEXT NOT NULL,
+    variants TEXT
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_families_parent ON homeroots_families(parent_sku)');
   db.exec(`CREATE TABLE IF NOT EXISTS homeroots_categories (
     c_id INTEGER PRIMARY KEY,
     name TEXT,
@@ -519,18 +526,6 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
   )`);
   // BOSS 手工改的分类中文名（优先于 homerootsCategoryZh.js 里的译名）
   db.exec('CREATE TABLE IF NOT EXISTS homeroots_category_zh (c_id INTEGER PRIMARY KEY, zh TEXT NOT NULL)');
-  // 产品列表翻到哪了：每组（分类 × 等级）在哪一轮（cycle = 这一轮开始时间）、下次从第几页翻、翻完的时间。
-  // 同步中断后下次接着翻，不从第一组重新开始
-  db.exec(`CREATE TABLE IF NOT EXISTS homeroots_list_progress (
-    category_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    cycle TEXT NOT NULL,
-    next_page INTEGER NOT NULL DEFAULT 1,
-    products INTEGER NOT NULL DEFAULT 0,
-    done_at TEXT,
-    fails INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (category_id, status)
-  )`);
 })();
 
 // 外观专利检测（月亮树以图检索）：每个商品留最近一次检测。status = pending（月亮树分析中）/ done / failed；

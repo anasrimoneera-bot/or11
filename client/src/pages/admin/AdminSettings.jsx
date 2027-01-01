@@ -617,23 +617,38 @@ function AccountEditor({ account, onClose, onSaved }) {
   );
 }
 
-// DropHR（HomeRoots）API：Personal Access Token 只写不读（只显示末 4 位）；产品 + 订单状态自动同步
+// DropHR（HomeRoots）：产品数据从上传的 Feed 文件来；API（Personal Access Token 只写不读，只显示末 4 位）只用来推送订单和查订单状态
 function HomerootsCard() {
   const [cfg, setCfg] = useState(null);
-  const [f, setF] = useState({ token: '', base_url: '', category_ids: '', statuses: '', enabled: false });
+  const [f, setF] = useState({ token: '', base_url: '', enabled: false });
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);
+  const [feedFiles, setFeedFiles] = useState([]);
+  const [pickerKey, setPickerKey] = useState(0); // 传完清空文件选择框
+  const [upload, setUpload] = useState(null); // 上传进度 %
   const load = () => api.get('/homeroots/admin/config').then(r => {
     setCfg(r.data);
-    setF(p => ({ ...p, base_url: r.data.base_url, category_ids: r.data.category_ids, statuses: r.data.statuses, enabled: r.data.enabled }));
+    setF(p => ({ ...p, base_url: r.data.base_url, enabled: r.data.enabled }));
   }).catch(e => setMsg({ ok: false, text: e.response?.data?.error || '读取配置失败' }));
   useEffect(() => { load(); }, []);
-  // 同步进行中每 5 秒刷新一次进度
+  // 导入进行中每 3 秒刷新一次进度
   useEffect(() => {
     if (!cfg?.sync?.running) return;
-    const t = setTimeout(() => api.get('/homeroots/admin/config').then(r => setCfg(r.data)).catch(() => {}), 5000);
+    const t = setTimeout(() => api.get('/homeroots/admin/config').then(r => setCfg(r.data)).catch(() => {}), 3000);
     return () => clearTimeout(t);
   }, [cfg]);
+  const importFeeds = () => run('feed', async () => {
+    const fd = new FormData();
+    feedFiles.forEach(file => fd.append('files', file));
+    setUpload(0);
+    try {
+      await api.post('/homeroots/admin/feed', fd, { timeout: 0, onUploadProgress: e => e.total && setUpload(Math.round(e.loaded / e.total * 100)) });
+    } finally { setUpload(null); }
+    setFeedFiles([]);
+    setPickerKey(k => k + 1);
+    await load();
+    setMsg({ ok: true, text: '已上传，正在后台导入' });
+  });
 
   const run = async (kind, fn) => {
     setBusy(kind); setMsg(null);
@@ -647,11 +662,13 @@ function HomerootsCard() {
   });
   const test = () => run('test', async () => {
     const { data } = await api.post('/homeroots/admin/test');
-    setMsg(data.ok
-      ? { ok: true, text: `✓ 连接成功：要同步 ${data.categories} 个分类；分类「${data.category?.name || data.category?.id}」${data.status} 等级有 ${data.total ?? '?'} 个产品${data.sample ? `，例如「${data.sample}」` : ''}` }
-      : { ok: false, text: `✗ ${data.error}` });
+    setMsg(data.ok ? { ok: true, text: '✓ 连接成功，Token 可以用来推送订单和查订单状态' } : { ok: false, text: `✗ ${data.error}` });
   });
-  const sync = () => run('sync', async () => { await api.post('/homeroots/admin/sync'); await load(); setMsg({ ok: true, text: '已开始同步' }); });
+  const syncOrders = () => run('orders', async () => {
+    const { data } = await api.post('/homeroots/admin/sync-orders');
+    await load();
+    setMsg({ ok: true, text: `已查 ${data.checked} 个订单，${data.updated || 0} 个有更新${data.failed ? `，${data.failed} 个查询失败` : ''}` });
+  });
 
   if (!cfg) return <div className="bg-white rounded-xl shadow p-5 text-sm text-gray-400">{msg ? msg.text : '加载中...'}</div>;
   const s = cfg.sync || {};
@@ -659,12 +676,41 @@ function HomerootsCard() {
   return (
     <div className="bg-white rounded-xl shadow p-5 space-y-4">
       <div className="border-b pb-3">
-        <div className="font-semibold">🏠 DropHR（HomeRoots）API</div>
+        <div className="font-semibold">🏠 DropHR（HomeRoots）</div>
         <div className="text-xs text-gray-500 mt-1">
-          填 HomeRoots 给的 Personal Access Token 后，产品会同步到「产品展示 → DropHR」（只有美国）。
-          分销商下单时 SKU 填 HR 开头的编号；确认采购时订单自动推送到 HomeRoots，之后自动同步发货状态和跟踪号。
+          产品（价格 / 库存 / 资料 / 分类 / 父子款式）从 HomeRoots 后台导出的 Feed 文件导入，显示在「产品展示 → DropHR」（只有美国）。
+          下面的 API 只用来：确认采购时把订单推送到 HomeRoots，之后查发货状态和跟踪号。
         </div>
       </div>
+      <div className="space-y-2 text-sm">
+        <div className="font-medium">📄 导入 Feed 文件</div>
+        <div className="text-xs text-gray-500">
+          HomeRoots 后台 → Data Feeds → Export to File，下载 <b>Inventory &amp; Pricing Feed</b>（价格库存，建议每天导一次）、
+          <b>Product Info Feed</b>（产品资料，有新品时导）、<b>parent_child</b>（父子款式）。可以一次选 1~3 个，系统按表头自动认是哪种。
+          完整的库存价格 Feed 里没有的产品会下架（不显示、库存清 0），以后的 Feed 里又有就自动恢复。
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input key={pickerKey} type="file" multiple accept=".csv,.xlsx" className="text-xs" disabled={!!busy || !!s.running}
+            onChange={e => setFeedFiles([...e.target.files].slice(0, 3))} />
+          <button onClick={importFeeds} disabled={!!busy || !!s.running || !feedFiles.length} className="btn btn-primary text-sm">
+            {upload != null ? `上传中 ${upload}%` : s.running ? '导入中...' : `上传并导入${feedFiles.length ? `（${feedFiles.length} 个）` : ''}`}
+          </button>
+        </div>
+        <div className="text-xs text-gray-500 space-y-1">
+          <div>在售产品 {s.total || 0} 个，有库存 {s.in_stock || 0} 个{s.feed_at ? ` · 价格库存更新于 ${new Date(s.feed_at).toLocaleString()}` : ''}</div>
+          {s.running && (
+            <div className="text-brand">
+              导入中：{s.running.file ? `${s.running.file}（${FEED_KIND[s.running.kind] || '识别中'}），已处理 ${s.running.rows} 行` : `准备中（${s.running.files.join('、')}）`}
+            </div>
+          )}
+          {last && (
+            <div className={last.ok ? '' : 'text-red-600'}>
+              上次导入 {new Date(last.finished_at).toLocaleString()}：{last.ok ? hrFeedSummary(last) : `失败：${last.error}`}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="font-medium text-sm border-t pt-3">🔌 订单 API</div>
       <div className="grid sm:grid-cols-2 gap-3 text-sm">
         <label className="space-y-1 sm:col-span-2">
           <span className="text-xs text-gray-500">Personal Access Token {cfg.has_token ? `（已配置，尾号 ${cfg.token_tail}；留空不修改）` : '（未配置）'}</span>
@@ -675,94 +721,44 @@ function HomerootsCard() {
           <span className="text-xs text-gray-500">API 地址</span>
           <input className="field" value={f.base_url} onChange={e => setF({ ...f, base_url: e.target.value })} placeholder={cfg.default_base_url} />
         </label>
-        <label className="space-y-1">
-          <span className="text-xs text-gray-500">只同步这些分类 ID（可空 = HomeRoots 全部分类；多个用逗号隔开）</span>
-          <input className="field" value={f.category_ids} onChange={e => setF({ ...f, category_ids: e.target.value })} placeholder="空 = 全部" />
-        </label>
-        <label className="space-y-1">
-          <span className="text-xs text-gray-500">只同步这些产品等级（可空：basic / bronze / silver / gold / platinum / diamond）</span>
-          <input className="field" value={f.statuses} onChange={e => setF({ ...f, statuses: e.target.value })} placeholder="空 = 全部" />
-        </label>
         <label className="flex items-center gap-2 self-end pb-2 cursor-pointer">
           <input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} />
-          <span>自动同步（每次跑完隔 30 分钟再跑）</span>
+          <span>每 30 分钟自动查一次订单状态 / 跟踪号</span>
         </label>
       </div>
       <div className="flex flex-wrap gap-2">
         <button onClick={save} disabled={!!busy} className="btn btn-primary text-sm">{busy === 'save' ? '保存中...' : '保存'}</button>
         <button onClick={test} disabled={!!busy || !cfg.has_token} className="btn btn-secondary text-sm">{busy === 'test' ? '测试中...' : '测试连接'}</button>
-        <button onClick={sync} disabled={!!busy || !cfg.has_token || !!s.running} className="btn btn-secondary text-sm">
-          {s.running ? '同步中...' : '立即同步'}
+        <button onClick={syncOrders} disabled={!!busy || !cfg.has_token} className="btn btn-secondary text-sm">
+          {busy === 'orders' ? '查询中...' : '立即查订单状态'}
         </button>
       </div>
       {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
-      <div className="text-xs text-gray-500 space-y-1 border-t pt-3">
-        <div>已同步产品 {s.total || 0} 个，有库存 {s.in_stock || 0} 个</div>
-        {s.running && <HrRunning r={s.running} />}
-        {last && (
-          <div className={last.ok ? '' : 'text-red-600'}>
-            上次同步 {new Date(last.finished_at).toLocaleString()}：
-            {last.ok ? hrSyncSummary(last) : `失败：${last.error}`}
-            {last.orders?.checked ? `；订单状态 ${last.orders.checked} 单` : ''}
-          </div>
-        )}
-        <div className="text-gray-400">
-          价格库存按需更新：有库存的每 2 小时、缺货的每天、HomeRoots 查不到的每 3 天查一次，没到期的不重复查；产品列表每 24 小时翻一轮，和价格库存同时进行。
-          每次同步最多 1.5 小时，没做完的下次接着做（第一次要补查的多，会分几次做完）。
+      {s.orders && (
+        <div className="text-xs text-gray-500">
+          上次查订单状态 {new Date(s.orders.finished_at).toLocaleString()}：{s.orders.checked} 个订单，{s.orders.updated} 个有更新{s.orders.failed ? `，${s.orders.failed} 个失败` : ''}
         </div>
-      </div>
-    </div>
-  );
-}
-
-// DropHR 同步中：产品列表和价格库存同时跑，各自的进度 + 速度（homerootsJobs.js 的 job）
-function HrRunning({ r }) {
-  const l = r.list;
-  const inv = r.inventory;
-  return (
-    <div className="text-brand space-y-0.5">
-      {!l && !inv && <div>同步中：准备中…</div>}
-      {l && (
-        <div>
-          同步中 · 产品列表：{l.finished ? '这次的已翻完' : `已翻完 ${l.done} / ${l.combos ?? '?'} 组分类 × 等级`}（这次取了 {l.seen} 个）
-        </div>
-      )}
-      {inv && (
-        <div>
-          同步中 · 价格库存：已更新 {inv.checked} 个{inv.missing ? `（${inv.missing} 个 HomeRoots 查不到）` : ''}
-          {inv.due != null ? `，还有 ${inv.due} 个该更新` : ''}{inv.failed ? `，失败 ${inv.failed} 个` : ''}
-        </div>
-      )}
-      {r.rate != null && (
-        <div className="text-gray-500">速度 {r.rate} 次/分钟 · 平均每次 {r.avg_ms != null ? (r.avg_ms / 1000).toFixed(1) : '?'} 秒 · 同时 {r.concurrency} 个请求</div>
       )}
     </div>
   );
 }
 
-// DropHR 上次同步结果（server/workers/homerootsSync.js 的 done 结果）
-function hrSyncSummary(last) {
-  const parts = [];
-  if (last.list_skipped) {
-    const hours = Math.max(1, Math.round((Date.now() - Date.parse(last.list_done_at)) / 3600000));
-    parts.push(`产品列表 ${hours} 小时前刚翻完一轮，这次没重翻`);
-  } else {
-    let t = `产品列表这次取了 ${last.products} 个，分类 × 等级 已翻完 ${last.combos_done ?? '?'} / ${last.combos} 组`;
-    if (last.list_closed) t += last.complete ? '（这一轮全部翻完）' : `（这一轮结束，${last.gave_up} 组多次失败已放弃）`;
-    else if (last.combos_done != null) t += '（下次接着翻）';
-    if (last.list_failed) t += `，${last.list_failed} 组这次失败、下次再试`;
-    parts.push(t);
-  }
-  let inv = `价格库存更新了 ${last.checked} 个`;
-  if (last.missing) inv += `，${last.missing} 个 HomeRoots 查不到（按缺货）`;
-  if (last.failed) inv += `，失败 ${last.failed} 个`;
-  inv += last.remaining ? `，还有 ${last.remaining} 个下次接着查` : '，到期的都更新完了';
-  parts.push(inv);
-  if (last.zeroed) parts.push(`${last.zeroed} 个已下架清 0`);
-  if (last.minutes != null) {
-    parts.push(`用时 ${last.minutes} 分钟，${last.requests} 次请求（平均每次 ${last.avg_ms != null ? (last.avg_ms / 1000).toFixed(1) : '?'} 秒，`
-      + `最多同时 ${last.max_concurrency} 个${last.throttled ? `，被限速 ${last.throttled} 次` : ''}）`);
-  }
+// DropHR Feed 导入结果（server/workers/homerootsFeedImport.js 的 done 结果）
+const FEED_KIND = { inventory: '库存价格', product: '产品资料', parent_child: '父子关系' };
+function hrFeedSummary(last) {
+  const parts = (last.files || []).map((f) => {
+    let t = `${FEED_KIND[f.kind] || f.kind} ${f.rows} 行`;
+    if (f.kind === 'inventory') {
+      if (f.added) t += `（新产品 ${f.added} 个）`;
+      if (f.partial) t += '，行数少于现有产品的一半，当作部分更新、没下架其他产品';
+      else if (f.removed) t += `，${f.removed} 个不在 feed 里已下架`;
+      if (f.drops) t += `，${f.drops} 个库存减少记入爆款分析`;
+    }
+    if (f.kind === 'parent_child') t += `（${f.groups} 组）`;
+    return t;
+  });
+  if (last.categories_added) parts.push(`新增分类 ${last.categories_added} 个`);
+  if (last.seconds != null) parts.push(`用时 ${last.seconds} 秒`);
   return parts.join('；');
 }
 

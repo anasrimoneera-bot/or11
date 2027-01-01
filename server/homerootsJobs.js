@@ -1,5 +1,5 @@
-// DropHR（HomeRoots）后台任务（主进程）：产品同步子进程的启动 / 进度，订单状态同步，定时调度。
-// 和 DropLJ 的自动同步（scheduler.js）分开跑：供应商不同，限速互不影响，HomeRoots 慢也不拖累 DropLJ。
+// DropHR（HomeRoots）后台任务（主进程）：Feed 文件导入（子进程）、订单状态同步、定时调度。
+// 产品数据（价格 / 库存 / 资料 / 分类 / 父子）只从上传的 Feed 文件来；API 只用来推送订单和查订单状态 / 跟踪号。
 const path = require('path');
 const { fork } = require('child_process');
 const db = require('./db');
@@ -7,43 +7,40 @@ const hr = require('./homeroots');
 const { getSetting, setSetting } = require('./settings');
 const { refundOrderBalance } = require('./orderRefund');
 
-// 一次同步跑完后隔多久再跑（每次只查到期的产品：有库存的 2 小时、缺货的 1 天，所以隔得短也不会白查）
-const INTERVAL_MS = Number(process.env.HOMEROOTS_SYNC_INTERVAL_MS) || 30 * 60 * 1000;
-let job = null; // { status, startedAt, startedBy, list, inventory, rate, avg_ms, concurrency }
+const ORDER_INTERVAL_MS = Number(process.env.HOMEROOTS_ORDER_SYNC_INTERVAL_MS) || 30 * 60 * 1000; // 多久查一次订单状态
+let job = null; // Feed 导入：{ startedAt, startedBy, files: [名字], file, kind, rows }
 
-function lastRun() {
-  try { return JSON.parse(getSetting('homeroots_last_sync') || 'null'); } catch { return null; }
-}
+const lastOf = (key) => { try { return JSON.parse(getSetting(key) || 'null'); } catch { return null; } };
 
 function status() {
-  const counts = db.prepare('SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products').get();
-  return { running: job, last: lastRun(), ...counts };
+  const counts = db.prepare('SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products WHERE active = 1').get();
+  return {
+    running: job, last: lastOf('homeroots_last_feed'), orders: lastOf('homeroots_last_order_sync'),
+    feed_at: getSetting('homeroots_feed_at') || null, ...counts,
+  };
 }
 
-// 跑一轮：产品同步（子进程）→ 订单状态同步；同一时间只跑一轮
-function startSync(startedBy = 'scheduler') {
+// 导入上传的 Feed 文件（可以一次传 1~3 个）：files = [{ path, name }]，导完子进程会删掉这些临时文件
+function startFeedImport(files, startedBy) {
   if (job) return Promise.resolve({ skipped: true });
-  if (!hr.hasApi()) return Promise.resolve({ skipped: true, reason: '未配置 HomeRoots Token' });
-  job = { status: 'running', startedAt: new Date().toISOString(), startedBy, list: null, inventory: null };
+  job = { startedAt: new Date().toISOString(), startedBy, files: files.map(f => f.name), file: null, kind: null, rows: 0 };
   return new Promise((resolve) => {
-    const child = fork(path.join(__dirname, 'workers', 'homerootsSync.js'));
+    const child = fork(path.join(__dirname, 'workers', 'homerootsFeedImport.js'));
     let result = null;
     child.on('message', (m) => {
-      // 列表和价格库存同时跑：两边的进度 + 速度（次 / 分钟）、平均每个请求多久、当前并发
-      if (m.type === 'progress') Object.assign(job, { list: m.list, inventory: m.inventory, rate: m.rate, avg_ms: m.avg_ms, concurrency: m.concurrency });
+      if (m.type === 'progress') Object.assign(job, { file: m.file, kind: m.kind, rows: m.rows });
       else if (m.type === 'done') result = { ok: true, ...m.result };
-      else if (m.type === 'error') result = { ok: false, error: m.error };
+      else if (m.type === 'error') result = { ok: false, error: m.error, ...(m.result || {}) };
     });
-    child.on('exit', async (code) => {
-      result = result || { ok: false, error: `同步子进程异常退出（${code}）` };
-      try { result.orders = await syncOrders(); } catch (e) { result.orders = { error: e.message }; }
+    child.on('exit', (code) => {
+      result = result || { ok: false, error: `导入子进程异常退出（${code}）` };
       const run = { ...result, started_at: job.startedAt, finished_at: new Date().toISOString(), started_by: startedBy };
-      setSetting('homeroots_last_sync', JSON.stringify(run));
-      if (!run.ok) console.error('[homeroots] 同步失败：', run.error);
+      setSetting('homeroots_last_feed', JSON.stringify(run));
+      if (!run.ok) console.error('[homeroots] Feed 导入失败：', run.error);
       job = null;
       resolve(run);
     });
-    child.send({ type: 'start' });
+    child.send({ type: 'start', files });
   });
 }
 
@@ -80,18 +77,20 @@ async function syncOrders() {
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  return { checked: orders.length, updated, failed };
+  const run = { checked: orders.length, updated, failed, finished_at: new Date().toISOString() };
+  setSetting('homeroots_last_order_sync', JSON.stringify(run));
+  return run;
 }
 
-// 启动后 2 分钟跑第一轮；每轮跑完隔 INTERVAL_MS 再跑；系统设置里关掉自动同步就只在手动点时跑
+// 启动后 2 分钟查第一次订单状态，之后每 ORDER_INTERVAL_MS 一次（配了 Token、开了自动同步才查）
 function startScheduler() {
   const tick = async () => {
     if (hr.config().enabled && hr.hasApi()) {
-      try { await startSync('scheduler'); } catch (e) { console.error('[homeroots] 定时同步失败：', e.message); }
+      try { await syncOrders(); } catch (e) { console.error('[homeroots] 订单状态同步失败：', e.message); }
     }
-    setTimeout(tick, INTERVAL_MS);
+    setTimeout(tick, ORDER_INTERVAL_MS);
   };
   setTimeout(tick, 2 * 60 * 1000);
 }
 
-module.exports = { status, startSync, syncOrders, startScheduler };
+module.exports = { status, startFeedImport, syncOrders, startScheduler };
