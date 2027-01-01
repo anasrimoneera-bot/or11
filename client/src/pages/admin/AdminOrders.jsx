@@ -364,7 +364,12 @@ export default function AdminOrders() {
               <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
                 <div>亚马逊：<b>{amazonSym(o.country)}{sales.toFixed(2)}</b></div>
                 <div>采购：{amazonSym(o.country)}{purchase.toFixed(2)}</div>
-                <div className="text-red-600">采购¥：¥{purchaseCny.toFixed(2)}</div>
+                <div className="text-red-600 flex items-center gap-0.5">
+                  采购¥：{isOwner
+                    ? <span className="-my-1"><EditableAmount value={purchaseCny} prefix="¥"
+                        onSave={async (v) => { await api.put(`/admin/orders/${o.id}/purchase-cny`, { purchase_amount_cny: v }); load(); }} /></span>
+                    : `¥${purchaseCny.toFixed(2)}`}
+                </div>
                 <div className={profit >= 0 ? 'text-green-700' : 'text-red-600'}>
                   利润：{sales === 0 ? '—' : `${profit >= 0 ? '+' : ''}${amazonSym(o.country)}${profit.toFixed(2)}`}
                 </div>
@@ -483,13 +488,22 @@ export default function AdminOrders() {
                   )}
                 </td>
                 <td className="px-3 py-2 text-right text-red-600 whitespace-nowrap">
-                  ¥{(o.purchase_amount_cny || 0).toFixed(2)}
-                  {isOwner && (
-                    <button
-                      onClick={() => recomputeCny(o)}
-                      title="按当前系统汇率重算采购¥"
-                      className="ml-1 text-blue-500 hover:text-blue-700 align-middle"
-                    >🔄</button>
+                  {isOwner ? (
+                    // BOSS 直接改采购¥（确认采购时按它扣款；已扣过款的订单只改记录，不补扣 / 退差额）
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <EditableAmount
+                        value={o.purchase_amount_cny || 0}
+                        prefix="¥"
+                        onSave={async (v) => { await api.put(`/admin/orders/${o.id}/purchase-cny`, { purchase_amount_cny: v }); load(); }}
+                      />
+                      <button
+                        onClick={() => recomputeCny(o)}
+                        title="按当前系统汇率重算采购¥"
+                        className="text-blue-500 hover:text-blue-700 align-middle"
+                      >🔄</button>
+                    </span>
+                  ) : (
+                    <>¥{(o.purchase_amount_cny || 0).toFixed(2)}</>
                   )}
                 </td>
                 <td className={`px-3 py-2 text-right font-semibold whitespace-nowrap ${sales === 0 ? 'text-gray-400' : profit >= 0 ? 'text-green-600' : 'text-red-600'}`}>

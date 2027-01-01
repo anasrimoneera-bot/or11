@@ -23,6 +23,7 @@ export default function DropHR() {
   };
   const base = `${useLocation().pathname.startsWith('/admin') ? '/admin' : ''}/catalog/drophr`;
   const category = Number(sp.get('cat')) || null;
+  const wantGroup = sp.get('flat') !== '1'; // 默认按父子关系合并（同 DropLJ）；flat=1 一个 SKU 一张
   const [q, setQ] = useState(query);
   const [data, setData] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -30,7 +31,8 @@ export default function DropHR() {
   const [cats, setCats] = useState({ total: 0, categories: [] });
   const loadCats = () => api.get('/homeroots/categories').then(r => setCats(r.data)).catch(() => {});
   useEffect(() => { loadCats(); }, []);
-  const tree = useMemo(() => buildTree(cats.categories), [cats]);
+  // 分类计数：按父子合并时数产品（同一组算一个），否则数 SKU
+  const tree = useMemo(() => buildTree(cats.categories.map(c => ({ ...c, total: wantGroup ? c.groups ?? c.total : c.total }))), [cats, wantGroup]);
   // 仅 BOSS：改分类中文名（留空恢复内置译名），同 DropLJ
   const [isOwner, setIsOwner] = useState(false);
   useEffect(() => { api.get('/auth/me').then(r => setIsOwner(!!r.data?.is_owner)).catch(() => {}); }, []);
@@ -49,12 +51,15 @@ export default function DropHR() {
     if (bestView) return;
     setLoading(true);
     setError('');
-    const params = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(query ? { q: query } : {}), ...(inStock ? { in_stock: '1' } : {}), ...(category ? { category } : {}) };
+    const params = {
+      limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(query ? { q: query } : {}), ...(inStock ? { in_stock: '1' } : {}),
+      ...(category ? { category } : {}), ...(wantGroup ? { group: '1' } : {}),
+    };
     api.get('/homeroots/products', { params })
       .then(r => setData(r.data))
       .catch(e => { setData({ rows: [], total: 0 }); setError(e.response?.data?.error || '加载失败，请稍后重试'); })
       .finally(() => setLoading(false));
-  }, [query, inStock, page, bestView, category]);
+  }, [query, inStock, page, bestView, category, wantGroup]);
 
   const header = (
     <div className="flex items-center gap-3 flex-wrap">
@@ -81,15 +86,20 @@ export default function DropHR() {
         <input className="field flex-1" value={q} onChange={e => setQ(e.target.value)} placeholder="搜索 SKU（HR 开头）或产品名称…"
           onKeyDown={e => e.key === 'Enter' && update({ q: q.trim(), page: 0 })} />
         <button className="btn btn-primary" onClick={() => update({ q: q.trim(), page: 0 })}>搜索</button>
+        <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap cursor-pointer" title="同一组变体（颜色 / 尺寸不同）合成一张卡片，点进去选款式">
+          <input type="checkbox" checked={wantGroup} onChange={e => update({ flat: !e.target.checked, page: 0 })} /> 按父子关系合并
+        </label>
         <label className="text-sm text-gray-600 flex items-center gap-1 whitespace-nowrap cursor-pointer">
           <input type="checkbox" checked={inStock} onChange={e => update({ stock: e.target.checked, page: 0 })} /> 只看有库存
         </label>
       </div>
-      <div className="text-xs text-gray-500">美国站 · 共 {data.total} 个产品 · 下单时 SKU 填 HR 开头的编号（如 HR477934），只能发美国订单</div>
+      <div className="text-xs text-gray-500">
+        美国站 · 共 {data.total} 个产品{data.grouped && data.sku_total !== data.total && `（${data.sku_total} 个 SKU）`} · 下单时 SKU 填 HR 开头的编号（如 HR477934），只能发美国订单
+      </div>
 
       <div className="flex flex-col md:flex-row gap-4 items-start">
       {tree.roots.length > 0 && (
-        <CategoryNav tree={tree} total={cats.total} selected={category} onPick={(id) => update({ cat: id, page: 0 })}
+        <CategoryNav tree={tree} total={wantGroup ? cats.groups ?? cats.total : cats.total} selected={category} onPick={(id) => update({ cat: id, page: 0 })}
           onEditZh={isOwner ? editZh : null} />
       )}
       <div className="flex-1 min-w-0 w-full space-y-3">
@@ -102,24 +112,40 @@ export default function DropHR() {
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-          {data.rows.map(p => (
-            <Link key={p.sku} to={`${base}/${encodeURIComponent(p.sku)}`} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col">
+          {data.rows.map(p => {
+            const multi = data.grouped && p.variants > 1;
+            return (
+            <Link key={p.sku} to={`${base}/${encodeURIComponent(p.sku)}`} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col"
+              title={multi ? `查看 ${p.variants} 款` : '查看产品详情'}>
               <div className="aspect-square bg-gray-50 relative">
                 {p.image_url
                   ? <img src={p.image_url} alt="" loading="lazy" className="w-full h-full object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />
                   : <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">🏠</div>}
-                <span className="absolute top-2 left-2 text-xs font-medium bg-white/90 rounded px-1.5">US</span>
+                <span className="absolute top-2 left-2 flex gap-1">
+                  <span className="text-xs font-medium bg-white/90 rounded px-1.5">US</span>
+                  {multi && <span className="text-xs font-medium bg-blue-600 text-white rounded px-1.5">{p.variants} 款</span>}
+                </span>
                 <span className={`absolute top-2 right-2 text-xs rounded px-1.5 text-white ${p.stock > 0 ? 'bg-red-500' : 'bg-gray-400'}`}>
                   {p.stock > 0 ? `库存 ${p.stock}` : '缺货'}
                 </span>
               </div>
               <div className="p-3 flex-1 flex flex-col gap-1">
-                <div className="text-xs text-blue-600 font-mono">SKU: {p.sku}</div>
+                <div className="text-xs text-blue-600 font-mono">SKU: {p.sku}{multi && <span className="text-gray-500 font-sans"> 等 {p.variants} 款</span>}</div>
                 <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.title || ''}>{p.title || '—'}</div>
-                <div className="mt-auto text-lg font-semibold text-gray-900">{p.price != null ? `$${p.price.toFixed(2)}` : '暂无价格'}</div>
+                {multi && p.labels?.length > 0 && (
+                  <div className="text-xs text-gray-500 truncate" title={p.labels.join(' · ')}>{p.labels.join(' · ')}</div>
+                )}
+                {multi && p.stock > 0 && p.in_stock_variants < p.variants && (
+                  <div className="text-xs text-gray-400">{p.in_stock_variants}/{p.variants} 款有货</div>
+                )}
+                <div className="mt-auto text-lg font-semibold text-gray-900">
+                  {p.price != null ? `$${p.price.toFixed(2)}` : '暂无价格'}
+                  {multi && p.price_max > p.price && <> – ${p.price_max.toFixed(2)}</>}
+                </div>
               </div>
             </Link>
-          ))}
+            );
+          })}
         </div>
       )}
       {!loading && pages > 1 && (

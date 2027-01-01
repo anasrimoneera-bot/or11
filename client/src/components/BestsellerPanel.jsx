@@ -32,10 +32,21 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
   // 所选店铺 / 只看未上架放在网址里（bshops 逗号分隔）
   const shops = shelf ? (sp.get('bshops') || '').split(',').filter(Boolean) : [];
   const unlisted = shops.length > 0 && sp.get('bunl') === '1';
+  // 筛选：bstock=1 排除当前库存为 0 的；bmin = 所选天数里至少减少几件（默认 1 = 有减少就算）
+  const inStock = sp.get('bstock') === '1';
+  const minDrop = Math.max(1, Math.floor(Number(sp.get('bmin')) || 1));
+  const [minInput, setMinInput] = useState(String(minDrop));
+  useEffect(() => { setMinInput(String(minDrop)); }, [minDrop]);
+  const filterParams = { ...(inStock ? { in_stock: '1' } : {}), ...(minDrop > 1 ? { min_drop: minDrop } : {}) };
   const update = (patch) => {
     const next = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(patch)) { if (v === null || v === 0) next.delete(k); else next.set(k, String(v)); }
     setSp(next, { replace: true });
+  };
+  const applyMin = (raw) => {
+    const n = Math.max(1, Math.floor(Number(raw) || 1));
+    setMinInput(String(n));
+    if (n !== minDrop) update({ bmin: n === 1 ? null : n, bpage: 0 });
   };
   const code = countries.find(c => c.name === country)?.code;
   const sym = currency[country] || '$';
@@ -47,12 +58,16 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
   useEffect(() => {
     setLoading(true);
     setError('');
-    const params = { source, country, days, limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(shopsKey ? { stores: shopsKey } : {}), ...(unlisted ? { unlisted: '1' } : {}) };
+    const params = {
+      source, country, days, limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...filterParams,
+      ...(shopsKey ? { stores: shopsKey } : {}), ...(unlisted ? { unlisted: '1' } : {}),
+    };
     api.get('/catalog/bestsellers', { params })
       .then(r => setData(r.data))
       .catch(e => { setData(null); setError(e.response?.data?.error || '加载失败，请稍后重试'); })
       .finally(() => setLoading(false));
-  }, [source, country, days, page, shopsKey, unlisted]);
+    // eslint-disable-next-line
+  }, [source, country, days, page, shopsKey, unlisted, inStock, minDrop]);
 
   // 店铺列表（该国家的上架数据）；勾选的爆款（换国家 / 天数就清空，换店铺不清：每个店铺生成时由服务端去掉已上架的）
   const [stores, setStores] = useState([]);
@@ -63,7 +78,7 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
   const [selected, setSelected] = useState(() => new Set());
   const [allMode, setAllMode] = useState(false);
   const clearSel = () => { setSelected(new Set()); setAllMode(false); };
-  useEffect(clearSel, [country, days]);
+  useEffect(clearSel, [country, days, inStock, minDrop]);
   const toggle = (code) => { setAllMode(false); setSelected(prev => { const n = new Set(prev); n.has(code) ? n.delete(code) : n.add(code); return n; }); };
   const [picking, setPicking] = useState(false);
   const [pickResults, setPickResults] = useState(null); // { results, familyAdded }
@@ -74,7 +89,7 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
     setPicking(true);
     try {
       const { data: r } = await api.post('/shelf/bestseller-selections', {
-        source, country, days, stores: shops, name, with_family: withFamily, ...(allMode ? { all: true } : { skus: [...selected] }),
+        source, country, days, stores: shops, name, with_family: withFamily, ...filterParams, ...(allMode ? { all: true } : { skus: [...selected] }),
       });
       setPickResults({ results: r.results, familyAdded: r.family_added || 0 });
       clearSel();
@@ -112,6 +127,21 @@ export default function BestsellerPanel({ source, countries, currency, detailHre
           {trackedDays > 0 ? `已累计 ${trackedDays} 天数据（${data.tracked_since} 起）` : ''}
           {data?.last_sync ? ` · 库存最近更新 ${new Date(data.last_sync).toLocaleString()}` : ''}
         </div>
+      </div>
+      <div className="bg-white rounded-xl shadow px-3 py-2 flex items-center gap-4 flex-wrap text-sm text-gray-600">
+        <label className="inline-flex items-center gap-1.5">
+          近 {days} 天至少减少
+          <input type="number" min="1" step="1" className="field w-20 py-1 text-sm" value={minInput} aria-label="至少减少几件"
+            onChange={e => setMinInput(e.target.value)}
+            onBlur={e => applyMin(e.currentTarget.value)}
+            onKeyDown={e => e.key === 'Enter' && applyMin(e.currentTarget.value)} />
+          件
+        </label>
+        <label className="inline-flex items-center gap-1 cursor-pointer">
+          <input type="checkbox" checked={inStock} onChange={e => update({ bstock: e.target.checked ? 1 : null, bpage: 0 })} />
+          排除当前库存为 0 的
+        </label>
+        {data && <span className="text-xs text-gray-500">符合条件 <b>{data.total}</b> 个</span>}
       </div>
       {trackedDays > 0 && days > trackedDays && (
         <div className="text-xs text-gray-500 -mt-2">

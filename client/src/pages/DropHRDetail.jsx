@@ -75,7 +75,9 @@ export default function DropHRDetail() {
               {item.eta && <div className="text-xs text-gray-500 mt-0.5">预计 {item.eta} 到货</div>}
             </div>
           </div>
-          {item.family?.length > 1 && <Variants item={item} listBase={listBase} />}
+          {item.family?.length > 1 && (
+            <Variants item={item} onPick={(s) => navigate(`${listBase}/${encodeURIComponent(s)}`, { replace: true })} />
+          )}
           {item.leadtime != null && <div className="text-sm text-gray-600">备货时间：{item.leadtime} 天内发货</div>}
           {item.bullets.length > 0 && (
             <ul className="list-disc list-inside text-sm text-gray-700 space-y-1">
@@ -110,25 +112,78 @@ export default function DropHRDetail() {
   );
 }
 
-// 同一组父子变体的全部款式（HomeRoots parent_child feed）：点哪个就打开那个子体
-function Variants({ item, listBase }) {
-  const label = (v) => v.map(x => `${x.type}: ${x.value}`).join(' · ') || '—';
+// 常见变体类型的中文名（feed 里共 40 多种，这些占绝大多数）；没有译名的显示英文原文
+const TYPE_ZH = {
+  size: '尺寸', color: '颜色', 'frame color': '框架颜色', 'seat color': '座面颜色', 'rug shape': '地毯形状', 'top color': '台面颜色',
+  'mattress size': '床垫尺寸', 'doormat size': '地垫尺寸', 'base color': '底座颜色', width: '宽度', height: '高度',
+  'bar chair type': '吧椅款式', 'upholstery color': '软包颜色', 'scent name': '香味', 'leg color': '腿部颜色', shape: '形状',
+  'table shape': '桌面形状', 'number of lights': '灯头数量',
+};
+const typeLabel = (t) => TYPE_ZH[t.toLowerCase()] || t;
+
+// 子体规格（同 DropLJ）：每种变体类型（Size / Color / Frame Color …，来自 parent_child feed）有不止一种取值才显示一排，
+// 颜色类的带缩略图；下面是全部款式缩略图，点哪个就打开那个子体
+function Variants({ item, onPick }) {
+  const fam = item.family.map(m => ({ ...m, spec: Object.fromEntries(m.variants.map(x => [x.type, x.value])) }));
+  const cur = fam.find(v => v.sku === item.sku) || fam[0];
+  const valuesOf = (t) => [...new Set(fam.map(v => v.spec[t]).filter(Boolean))];
+  const types = [...new Set(fam.flatMap(v => v.variants.map(x => x.type)))].filter(t => valuesOf(t).length > 1);
+  // 选某个取值：其它类型尽量保持不变，没有这个组合就换成有这个值的第一款
+  const pickBy = (t, val) => {
+    const hit = fam.find(v => v.spec[t] === val && types.every(o => o === t || v.spec[o] === cur.spec[o])) || fam.find(v => v.spec[t] === val);
+    if (hit && hit.sku !== item.sku) onPick(hit.sku);
+  };
+  // 和当前其它取值能组合出来的实线显示，组合不出来的虚线（点了会连其它类型一起换）
+  const fits = (t, val) => fam.some(v => v.spec[t] === val && types.every(o => o === t || v.spec[o] === cur.spec[o]));
+  const chip = (on, ok) => (on ? 'border-brand bg-brand-50 text-brand font-medium'
+    : ok ? 'border-gray-200 hover:border-gray-400' : 'border-dashed border-gray-300 text-gray-400');
+  const label = (v) => v.variants.map(x => x.value).join(' · ') || v.sku;
   return (
-    <div className="space-y-2 border-t pt-3">
-      <div className="text-sm text-gray-600">共 {item.family.length} 款</div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto">
-        {item.family.map(m => (
-          <Link key={m.sku} to={`${listBase}/${encodeURIComponent(m.sku)}`} replace title={m.title || m.sku}
-            className={`rounded-lg border p-2 text-xs flex gap-2 items-center ${m.sku === item.sku ? 'border-brand bg-brand-50' : 'border-gray-200 hover:border-gray-300'}`}>
-            <div className="w-10 h-10 shrink-0 rounded bg-gray-50 overflow-hidden flex items-center justify-center">
-              {m.image_url ? <img src={m.image_url} alt="" loading="lazy" className="w-full h-full object-contain" /> : <span className="text-gray-300">🏠</span>}
-            </div>
-            <div className="min-w-0">
-              <div className="text-gray-900 line-clamp-2 break-words">{label(m.variants)}</div>
-              <div className="text-gray-500">{m.price != null ? `$${m.price.toFixed(2)}` : '暂无价格'} · {m.stock > 0 ? `库存 ${m.stock}` : '缺货'}</div>
-            </div>
-          </Link>
-        ))}
+    <div className="space-y-4 border-t pt-4">
+      {types.map(t => (
+        <div key={t}>
+          <div className="text-sm text-gray-600 mb-1.5">{typeLabel(t)}：<b className="text-gray-900">{cur.spec[t] || '—'}</b></div>
+          <div className="flex flex-wrap gap-2">
+            {valuesOf(t).map(val => {
+              if (!/colou?r/i.test(t)) {
+                return (
+                  <button key={val} type="button" onClick={() => pickBy(t, val)}
+                    className={`px-3 py-1.5 rounded-lg border text-sm ${chip(val === cur.spec[t], fits(t, val))}`}>{val}</button>
+                );
+              }
+              const pic = (fam.find(v => v.spec[t] === val && types.every(o => o === t || v.spec[o] === cur.spec[o])) || fam.find(v => v.spec[t] === val))?.image_url;
+              return (
+                <button key={val} type="button" onClick={() => pickBy(t, val)} title={val}
+                  className={`w-16 rounded-lg border-2 overflow-hidden text-[11px] bg-white ${chip(val === cur.spec[t], fits(t, val))}`}>
+                  <div className="w-full aspect-square bg-gray-50 flex items-center justify-center">
+                    {pic ? <img src={pic} alt="" loading="lazy" className="w-full h-full object-contain" /> : <span className="text-gray-300">🏠</span>}
+                  </div>
+                  <div className="px-1 py-0.5 truncate">{val}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <div>
+        <div className="text-sm text-gray-600 mb-1.5">全部款式（{fam.length}）</div>
+        <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-80 overflow-y-auto pr-1">
+          {fam.map(v => (
+            <button key={v.sku} type="button" onClick={() => v.sku !== item.sku && onPick(v.sku)} title={v.title || v.sku}
+              className={`relative rounded-lg border-2 overflow-hidden text-left bg-white ${v.sku === item.sku ? 'border-brand' : 'border-gray-100 hover:border-gray-300'}`}>
+              <div className="aspect-square bg-gray-50 flex items-center justify-center">
+                {v.image_url ? <img src={v.image_url} alt="" loading="lazy" className="w-full h-full object-contain" /> : <span className="text-gray-300">🏠</span>}
+              </div>
+              <div className="px-1 py-0.5 text-[10px] leading-tight">
+                <div className="truncate text-gray-700">{label(v)}</div>
+                <div className="flex justify-between gap-1 text-gray-500">
+                  <span className="font-mono">{v.sku}</span><span>{v.price != null ? `$${v.price.toFixed(2)}` : '—'}</span>
+                </div>
+              </div>
+              {!(v.stock > 0) && <span className="absolute top-1 right-1 text-[10px] bg-gray-400 text-white rounded px-1">缺货</span>}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

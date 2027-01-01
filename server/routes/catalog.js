@@ -276,6 +276,7 @@ router.get('/stores', (req, res) => {
 // 近 N 天 = 今天（UTC）及之前 N-1 天。每个供货来源分开排，只排该来源产品列表里还在的商品。
 const BEST_WINDOWS = [3, 7, 10, 15];
 const Q_LAST_SYNC = db.prepare("SELECT MAX(uploaded_at) AS at FROM inventory_uploads WHERE country = ? AND source = 'api'");
+const Q_LAST_UPLOAD = db.prepare('SELECT MAX(uploaded_at) AS at FROM inventory_uploads WHERE country = ?');
 const Q_HW_UPDATED = db.prepare('SELECT MAX(updated_at) AS at FROM solidwood_products WHERE country = ?');
 const Q_HR_UPDATED = db.prepare('SELECT MAX(inventory_at) AS at FROM homeroots_products');
 const Q_DROPS_SINCE = db.prepare('SELECT MIN(day) AS day FROM stock_drops WHERE source = ? AND country = ?');
@@ -287,6 +288,8 @@ const BEST_SOURCES = {
   droplj: {
     countries: Object.keys(COUNTRY_TO_CODE),
     lastChange: (country) => Q_LAST_SYNC.get(country).at,
+    // 手工上传库存表也会改库存（不产生减少记录），排名里带的当前库存要跟着刷新
+    stockChange: (country) => Q_LAST_UPLOAD.get(country).at,
     scopeJoin: (country) => (Q_HAS_MASTER.get(country) ? 'JOIN country_master_skus m ON m.country = d.country AND m.sku = d.code' : ''),
     info: (country, codes) => {
       const hasMaster = !!Q_HAS_MASTER.get(country);
@@ -323,18 +326,30 @@ const BEST_SOURCES = {
   },
 };
 
+// 各来源当前库存从哪取（排名里带上，用来「排除库存为 0 的」）
+const STOCK_OF = {
+  droplj: { join: 'LEFT JOIN dropxl_products sp ON sp.country = d.country AND sp.code = d.code', expr: 'sp.stock' },
+  drophw: { join: '', expr: 'm.stock' },
+  drophr: { join: '', expr: 'm.stock' },
+};
+
 // 排名只在库存更新后变：按 来源 + 国家 + 最近更新时间 + 日期 缓存，翻页 / 切天数不重算
 const bestCache = new Map();
+const rankKey = (source, country) => {
+  const src = BEST_SOURCES[source];
+  return `${src.lastChange(country)}|${src.stockChange ? src.stockChange(country) : ''}|${dayCut(1)}`;
+};
 function dropRanking(source, country) {
   const src = BEST_SOURCES[source];
-  const key = `${src.lastChange(country)}|${dayCut(1)}`;
+  const key = rankKey(source, country);
   const hit = bestCache.get(`${source}|${country}`);
   if (hit && hit.key === key) return hit.rows;
   const cuts = BEST_WINDOWS.map(dayCut);
   const rows = db.prepare(`
-    SELECT d.code, ${BEST_WINDOWS.map(n => `SUM(CASE WHEN d.day >= ? THEN d.qty ELSE 0 END) AS d${n}`).join(', ')}
+    SELECT d.code, ${BEST_WINDOWS.map(n => `SUM(CASE WHEN d.day >= ? THEN d.qty ELSE 0 END) AS d${n}`).join(', ')},
+           MAX(${STOCK_OF[source].expr}) AS stock
     FROM stock_drops d
-    ${src.scopeJoin(country)}
+    ${src.scopeJoin(country)} ${STOCK_OF[source].join}
     WHERE d.source = ? AND d.country = ? AND d.day >= ?
     GROUP BY d.code
   `).all(...cuts, source, country, cuts[cuts.length - 1]);
@@ -342,13 +357,17 @@ function dropRanking(source, country) {
   return rows;
 }
 
-// 按所选天数排好的爆款（这段时间减少量为 0 的去掉）
-function rankedFor(source, country, days) {
+// 按所选天数排好的爆款（这段时间减少量为 0 的去掉）。
+// minDrop = 这段时间至少减少几件；inStock = 排除当前库存为 0 的
+function rankedFor(source, country, days, { minDrop = 1, inStock = false } = {}) {
   const col = `d${days}`;
+  const min = Math.max(1, Math.floor(Number(minDrop) || 1));
   return dropRanking(source, country)
-    .filter(r => r[col] > 0)
+    .filter(r => r[col] >= min && (!inStock || r.stock > 0))
     .sort((a, b) => b[col] - a[col] || b.d15 - a.d15 || a.code.localeCompare(b.code));
 }
+// 请求里的筛选（GET 的 query / POST 的 body 一样的字段名）
+const bestFilters = (q) => ({ minDrop: Number(q?.min_drop) || 1, inStock: q?.in_stock === '1' || q?.in_stock === true });
 
 // 这些 SKU 在各店铺里哪些已上架：Map(店铺 → Set(已上架的 SKU))。逐店铺按 (用户, 店铺, 国家, SKU) 主键查；
 // 整个排名的结果按 店铺上架数据的更新时间 + 排名 缓存（「只看未上架」翻页时不重查）
@@ -383,9 +402,11 @@ router.get('/bestsellers', (req, res) => {
   const offset = Math.max(Number(req.query.offset) || 0, 0);
   const shops = parseShops(req.query.stores);
   const owner = shelfOwner(req.user).id;
-  let ranked = rankedFor(source, country, days);
+  const filters = bestFilters(req.query);
+  let ranked = rankedFor(source, country, days, filters);
   if (shops.length && req.query.unlisted === '1') {
-    const listed = listedIn(owner, country, shops, ranked.map(r => r.code), `${source}|${days}|${src.lastChange(country)}|${dayCut(1)}`);
+    const listed = listedIn(owner, country, shops, ranked.map(r => r.code),
+      `${source}|${days}|${filters.minDrop}|${filters.inStock}|${rankKey(source, country)}`);
     ranked = ranked.filter(r => shops.some(s => !listed.get(s).has(r.code)));
   }
   const page = ranked.slice(offset, offset + limit);
@@ -421,6 +442,7 @@ module.exports.resolveCountry = resolveCountry;
 module.exports.findItem = findItem;
 module.exports.BEST_WINDOWS = BEST_WINDOWS;
 module.exports.rankedFor = rankedFor;
+module.exports.bestFilters = bestFilters;
 module.exports.listedIn = listedIn;
 module.exports.priceFactor = priceFactor;
 module.exports.toPrice = toPrice;

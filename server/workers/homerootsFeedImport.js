@@ -165,6 +165,10 @@ async function run(files) {
       result.files.push({ name: f.name, kind: f.kind, ...r });
     }
     result.categories_added = ensureCategories(categories);
+    // 产品表上的父体编号跟父子关系表对齐（新导入的产品 / 换了父子关系的），按父子合并的列表靠它分组
+    result.families_updated = db.transaction(() => db.prepare(`UPDATE homeroots_products
+      SET family = (SELECT parent_sku FROM homeroots_families f WHERE f.ocid = homeroots_products.ocid)
+      WHERE family IS NOT (SELECT parent_sku FROM homeroots_families f WHERE f.ocid = homeroots_products.ocid)`).run().changes).immediate();
     result.seconds = Math.round((Date.now() - started) / 1000);
     hr.setSetting('homeroots_feed_at', at);
     send({ type: 'done', result });
