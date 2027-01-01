@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api';
+import KeywordPanel from '../components/KeywordPanel.jsx';
 
 // 高端实木家具产品详情：图片、价格、库存、产品参数（尺寸 / 包装 / 重量 / 组装 / 配送 / 材质 / 颜色）、描述
 export default function SolidWoodDetail() {
@@ -76,6 +77,8 @@ export default function SolidWoodDetail() {
           )}
         </div>
       </div>
+
+      <KeywordPanel source="drophw" country={item.country} code={item.sku} />
 
       {item.description && (
         <div className="bg-white rounded-xl shadow p-4 md:p-6">

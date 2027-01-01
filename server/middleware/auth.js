@@ -17,6 +17,7 @@ const GRANTABLE_PERMISSIONS = [
   { key: 'settings', label: '系统设置' },
   { key: 'cost_view', label: '查看真实采购价/加价' },
   { key: 'shelf_proxy', label: '代我选品（用 BOSS 的店铺上架数据，选品码记在 BOSS 名下）' },
+  { key: 'keywords', label: '关键词研究（蓝海词，花西柚洞察额度）' },
 ];
 const GRANTABLE_KEYS = GRANTABLE_PERMISSIONS.map(p => p.key);
 const DEFAULT_GRANTED_KEYS = GRANTABLE_PERMISSIONS.filter(p => p.default).map(p => p.key);

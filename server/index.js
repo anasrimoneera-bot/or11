@@ -33,6 +33,7 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/solidwood', require('./routes/solidwood'));
 app.use('/api/homeroots', require('./routes/homeroots'));
 app.use('/api/patent', require('./routes/patent'));
+app.use('/api/keywords', require('./routes/keywords'));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 
@@ -89,6 +90,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   try { require('./notify').startReminder(); } catch (e) { console.error('[push] reminder failed to start:', e); }
   // 每 3 分钟收一次供应商售后回信（没配置售后邮箱时什么都不做）
   try { require('./aftersalesMail').startPoller(); } catch (e) { console.error('[as-mail] poller failed to start:', e); }
+  // 重启前没跑完的蓝海关键词研究接着跑
+  try { require('./keywordResearch').resume(); } catch (e) { console.error('[keywords] resume failed:', e); }
   // 启动自动同步调度器（6 小时一次，跑商品+订单双同步）
   // 可通过 DISABLE_AUTO_SYNC=1 关闭
   if (process.env.DISABLE_AUTO_SYNC !== '1') {

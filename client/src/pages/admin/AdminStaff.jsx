@@ -14,6 +14,7 @@ const FEATURES = [
   { key: 'settings', label: '系统设置' },
   { key: 'cost_view', label: '查看真实采购价/加价' },
   { key: 'shelf_proxy', label: '代我选品（用 BOSS 的店铺上架数据，选品码记在 BOSS 名下）' },
+  { key: 'keywords', label: '关键词研究（蓝海词，花西柚洞察额度）' },
 ];
 const DEFAULT_KEYS = FEATURES.filter(f => f.default).map(f => f.key);
 const FEATURE_LABEL = Object.fromEntries(FEATURES.map(f => [f.key, f.label]));
