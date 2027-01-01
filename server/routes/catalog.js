@@ -283,13 +283,13 @@ const Q_DROPS_SINCE = db.prepare('SELECT MIN(day) AS day FROM stock_drops WHERE 
 const dayCut = (n) => new Date(Date.now() - (n - 1) * 86400000).toISOString().slice(0, 10);
 const inList = (codes) => codes.map(() => '?').join(',');
 
-// lastChange：库存最近一次更新的时间（排名缓存键）；scopeJoin：只排列表里还在的商品；info：当前页商品资料
+// lastChange：库存最近一次更新的时间（排名缓存键）；version：缓存键里另外要跟着变的；scopeJoin：只排列表里还在的商品；info：当前页商品资料
 const BEST_SOURCES = {
   droplj: {
     countries: Object.keys(COUNTRY_TO_CODE),
     lastChange: (country) => Q_LAST_SYNC.get(country).at,
     // 手工上传库存表也会改库存（不产生减少记录），排名里带的当前库存要跟着刷新
-    stockChange: (country) => Q_LAST_UPLOAD.get(country).at,
+    version: (country) => Q_LAST_UPLOAD.get(country).at,
     scopeJoin: (country) => (Q_HAS_MASTER.get(country) ? 'JOIN country_master_skus m ON m.country = d.country AND m.sku = d.code' : ''),
     info: (country, codes) => {
       const hasMaster = !!Q_HAS_MASTER.get(country);
@@ -316,7 +316,9 @@ const BEST_SOURCES = {
   drophr: {
     countries: [homeroots.COUNTRY],
     lastChange: () => Q_HR_UPDATED.get().at,
-    scopeJoin: () => 'JOIN homeroots_products m ON m.sku = d.code AND m.active = 1',
+    // BOSS 删除 / 恢复产品后排名要重算
+    version: () => homeroots.deletedVersion(),
+    scopeJoin: () => `JOIN homeroots_products m ON m.sku = d.code AND ${homeroots.shown('m.')}`,
     info: (country, codes) => db.prepare(`
       SELECT sku, title, stock, images, price, sales_price, sales_start, sales_end, shipping_cost
       FROM homeroots_products WHERE sku IN (${inList(codes)})
@@ -337,7 +339,7 @@ const STOCK_OF = {
 const bestCache = new Map();
 const rankKey = (source, country) => {
   const src = BEST_SOURCES[source];
-  return `${src.lastChange(country)}|${src.stockChange ? src.stockChange(country) : ''}|${dayCut(1)}`;
+  return `${src.lastChange(country)}|${src.version ? src.version(country) : ''}|${dayCut(1)}`;
 };
 function dropRanking(source, country) {
   const src = BEST_SOURCES[source];

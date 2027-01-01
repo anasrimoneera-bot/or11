@@ -7,6 +7,7 @@ import CopyButton from '../components/CopyButton.jsx';
 // DropHR（HomeRoots，只有美国）：产品由管理员在系统设置里导入 HomeRoots 的 Feed 文件；价格为算好的最终价（含运费和加价）
 const PAGE_SIZE = 24;
 const BEST_COUNTRIES = [{ name: '美国', code: 'US' }];
+const SEL_KEY = 'drophr.selected';
 
 export default function DropHR() {
   const [sp, setSp] = useSearchParams();
@@ -47,6 +48,39 @@ export default function DropHR() {
     }
   };
 
+  // 仅 BOSS：勾选删除（翻页、进详情再回来都保留勾选）。按父子合并时勾一张卡片 = 这组全部款式
+  const [selected, setSelected] = useState(() => { try { return new Set(JSON.parse(sessionStorage.getItem(SEL_KEY) || '[]')); } catch { return new Set(); } });
+  useEffect(() => { sessionStorage.setItem(SEL_KEY, JSON.stringify([...selected])); }, [selected]);
+  const [reload, setReload] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const codesOf = (p) => (data.grouped && p.codes ? p.codes : [p.sku]);
+  const toggleSel = (p) => setSelected(prev => {
+    const next = new Set(prev);
+    const codes = codesOf(p);
+    const on = codes.every(c => next.has(c));
+    codes.forEach(c => (on ? next.delete(c) : next.add(c)));
+    return next;
+  });
+  const allOnPage = data.rows.length > 0 && data.rows.every(r => codesOf(r).every(c => selected.has(c)));
+  const deleteSelected = async () => {
+    const skus = [...selected];
+    if (!skus.length) return;
+    if (!confirm(`确认从 DropHR 删除勾选的 ${skus.length} 个 SKU？\n\nSKU：${skus.slice(0, 10).join('、')}${skus.length > 10 ? ' …' : ''}\n\n删除后所有人的产品展示、分类、爆款分析里都不再出现，以后重新上传 Feed 文件也不会再出现。\n\n误删可在「♻️ 已删除的产品」里恢复。`)) return;
+    setDeleting(true);
+    try {
+      const { data: r } = await api.post('/homeroots/admin/delete-products', { skus });
+      alert(`已删除 ${r.deleted} 个 SKU${r.hidden_siblings ? `（含同组 ${r.hidden_siblings} 个目前不在 Feed 里的款式，免得以后又冒出来）` : ''}。误删可在「♻️ 已删除的产品」里恢复`);
+      setSelected(new Set());
+      setReload(n => n + 1);
+      loadCats();
+    } catch (e) {
+      alert(e.response?.data?.error || '删除失败');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   useEffect(() => {
     if (bestView) return;
     setLoading(true);
@@ -59,7 +93,7 @@ export default function DropHR() {
       .then(r => setData(r.data))
       .catch(e => { setData({ rows: [], total: 0 }); setError(e.response?.data?.error || '加载失败，请稍后重试'); })
       .finally(() => setLoading(false));
-  }, [query, inStock, page, bestView, category, wantGroup]);
+  }, [query, inStock, page, bestView, category, wantGroup, reload]);
 
   const header = (
     <div className="flex items-center gap-3 flex-wrap">
@@ -103,6 +137,32 @@ export default function DropHR() {
           onEditZh={isOwner ? editZh : null} />
       )}
       <div className="flex-1 min-w-0 w-full space-y-3">
+      {isOwner && (
+        <div className="bg-white rounded-xl border px-3 py-2 flex items-center gap-3 flex-wrap text-sm">
+          <label className="inline-flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={allOnPage} disabled={!data.rows.length}
+              onChange={e => setSelected(prev => {
+                const next = new Set(prev);
+                data.rows.forEach(r => codesOf(r).forEach(c => (e.target.checked ? next.add(c) : next.delete(c))));
+                return next;
+              })} /> 全选本页
+          </label>
+          {selected.size > 0 && (
+            <>
+              <span className="text-gray-600">已选 <b>{selected.size}</b> 个 SKU</span>
+              <button onClick={() => setSelected(new Set())} className="text-xs text-gray-500 hover:text-red-600">清空</button>
+              <button onClick={deleteSelected} disabled={deleting} className="btn btn-danger text-xs py-1 px-2 disabled:opacity-50">
+                🗑️ {deleting ? '删除中…' : `删除勾选的（${selected.size}）`}
+              </button>
+            </>
+          )}
+          <button onClick={() => setDeletedOpen(true)} className="btn btn-ghost border text-xs py-1 px-2 ml-auto"
+            title="删除的产品以后重新上传 Feed 也不会再出现，可以在这里恢复">
+            ♻️ 已删除的产品
+          </button>
+        </div>
+      )}
+      {deletedOpen && <DeletedProducts onClose={() => setDeletedOpen(false)} onRestored={() => { setReload(n => n + 1); loadCats(); }} />}
       {error && <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3">{error}</div>}
       {loading ? (
         <div className="text-center text-gray-400 py-10">加载中…</div>
@@ -114,8 +174,11 @@ export default function DropHR() {
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
           {data.rows.map(p => {
             const multi = data.grouped && p.variants > 1;
+            const codes = codesOf(p);
+            const n = isOwner ? codes.filter(c => selected.has(c)).length : 0;
             return (
-            <Link key={p.sku} to={`${base}/${encodeURIComponent(p.sku)}`} className="card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col"
+            <Link key={p.sku} to={`${base}/${encodeURIComponent(p.sku)}`}
+              className={`card-hover bg-white rounded-xl shadow overflow-hidden flex flex-col ${n ? 'ring-2 ring-brand' : ''}`}
               title={multi ? `查看 ${p.variants} 款` : '查看产品详情'}>
               <div className="aspect-square bg-gray-50 relative">
                 {p.image_url
@@ -128,6 +191,14 @@ export default function DropHR() {
                 <span className={`absolute top-2 right-2 text-xs rounded px-1.5 text-white ${p.stock > 0 ? 'bg-red-500' : 'bg-gray-400'}`}>
                   {p.stock > 0 ? `库存 ${p.stock}` : '缺货'}
                 </span>
+                {/* 勾选框放在主图上：点框只勾选，不进详情页 */}
+                {isOwner && (
+                  <span className="absolute bottom-2 left-2 bg-white/90 rounded p-1 leading-none"
+                    onClick={e => { e.preventDefault(); e.stopPropagation(); toggleSel(p); }}>
+                    <input type="checkbox" readOnly checked={n === codes.length} ref={el => { if (el) el.indeterminate = n > 0 && n < codes.length; }}
+                      className="w-4 h-4 cursor-pointer align-middle" title={multi ? `勾选这组 ${p.variants} 款` : '勾选'} />
+                  </span>
+                )}
               </div>
               <div className="p-3 flex-1 flex flex-col gap-1">
                 <div className="text-xs text-blue-600 font-mono">SKU: {p.sku}{multi && <span className="text-gray-500 font-sans"> 等 {p.variants} 款</span>}</div>
@@ -244,6 +315,96 @@ function CatRow({ label, sub = null, count, active, onClick, depth = 0, arrow = 
         <button type="button" onClick={onEdit} title="设置中文名" aria-label="设置中文名"
           className="w-5 shrink-0 text-xs text-gray-300 hover:text-brand opacity-0 group-hover:opacity-100 focus:opacity-100">✎</button>
       )}
+    </div>
+  );
+}
+
+// 已删除的产品（仅 BOSS）：一直保留（不像 DropLJ 回收站 30 天清掉，不然清掉后重新上传 Feed 又会出现），按删除批次列出，可勾选或整批恢复
+function DeletedProducts({ onClose, onRestored }) {
+  const [data, setData] = useState(null);
+  const [sel, setSel] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [kw, setKw] = useState('');
+  const load = () => api.get('/homeroots/admin/deleted-products')
+    .then(r => setData(r.data)).catch(e => setData({ rows: [], error: e.response?.data?.error || '加载失败' }));
+  useEffect(() => { load(); }, []);
+  const batches = useMemo(() => {
+    const k = kw.trim().toLowerCase();
+    const m = new Map();
+    for (const r of data?.rows || []) {
+      if (k && !`${r.sku} ${r.title || ''}`.toLowerCase().includes(k)) continue;
+      if (!m.has(r.deleted_at)) m.set(r.deleted_at, { at: r.deleted_at, by: r.deleted_by, rows: [] });
+      m.get(r.deleted_at).rows.push(r);
+    }
+    return [...m.values()];
+  }, [data, kw]);
+  const toggle = (skus, on) => setSel(prev => {
+    const next = new Set(prev);
+    skus.forEach(s => (on ? next.add(s) : next.delete(s)));
+    return next;
+  });
+  const restore = async (skus) => {
+    if (!skus.length || !confirm(`确认恢复 ${skus.length} 个 SKU 到 DropHR 产品展示？`)) return;
+    setBusy(true);
+    try {
+      const { data: r } = await api.post('/homeroots/admin/restore-products', { skus });
+      alert(`已恢复 ${r.restored} 个${r.not_on_sale ? `，其中 ${r.not_on_sale} 个不在最新的 Feed 里，等以后的 Feed 里有才显示` : ''}`);
+      setSel(new Set());
+      load();
+      onRestored();
+    } catch (e) {
+      alert(e.response?.data?.error || '恢复失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-5 w-full max-w-2xl max-h-[85vh] flex flex-col gap-3" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2">
+          <div className="font-bold">♻️ DropHR 已删除的产品</div>
+          {data?.total > 0 && <span className="text-xs text-gray-500">共 {data.total} 个 SKU，重新上传 Feed 也不会再出现</span>}
+          <button className="ml-auto text-gray-400 hover:text-gray-700" onClick={onClose}>✕</button>
+        </div>
+        {data?.rows?.length > 0 && <input className="field text-sm" value={kw} onChange={e => setKw(e.target.value)} placeholder="按 SKU 或名称查找…" />}
+        {!data && <div className="text-gray-400 text-sm">加载中…</div>}
+        {data?.error && <div className="text-red-600 text-sm">{data.error}</div>}
+        {data && !data.error && !batches.length && <div className="text-gray-400 text-sm">{kw ? '没有匹配的' : '没有删除过的产品'}</div>}
+        <div className="overflow-y-auto space-y-3">
+          {batches.map(b => {
+            const skus = b.rows.map(r => r.sku);
+            return (
+              <div key={b.at} className="border rounded-lg">
+                <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 text-sm">
+                  <input type="checkbox" checked={skus.every(s => sel.has(s))} onChange={e => toggle(skus, e.target.checked)} />
+                  <span>{new Date(b.at).toLocaleString('zh-CN')} · {b.by || '-'} 删除 <b>{b.rows.length}</b> 个</span>
+                  <button className="ml-auto btn btn-primary text-xs py-1 px-2 disabled:opacity-50" disabled={busy} onClick={() => restore(skus)}>恢复整批</button>
+                </div>
+                <div className="divide-y">
+                  {b.rows.map(r => (
+                    <label key={r.sku} className="flex items-center gap-2 px-3 py-1 text-sm cursor-pointer">
+                      <input type="checkbox" checked={sel.has(r.sku)} onChange={e => toggle([r.sku], e.target.checked)} />
+                      <span className="w-8 h-8 shrink-0 rounded bg-gray-50 overflow-hidden flex items-center justify-center">
+                        {r.image_url ? <img src={r.image_url} alt="" loading="lazy" className="w-full h-full object-contain" /> : <span className="text-gray-300 text-xs">🏠</span>}
+                      </span>
+                      <span className="font-mono w-24 shrink-0">{r.sku}</span>
+                      <span className="truncate text-gray-600 flex-1">{r.title || ''}</span>
+                      {!r.on_sale && <span className="text-[11px] text-gray-400 shrink-0" title="不在最新的 Feed 里，恢复后等以后的 Feed 里有才显示">不在 Feed 里</span>}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {sel.size > 0 && (
+          <div className="flex justify-end">
+            <button className="btn btn-primary disabled:opacity-50" disabled={busy} onClick={() => restore([...sel])}>
+              {busy ? '恢复中…' : `恢复勾选的（${sel.size}）`}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

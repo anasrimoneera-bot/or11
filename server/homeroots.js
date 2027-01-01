@@ -23,6 +23,10 @@ function config() {
 const hasApi = () => !!config().token;
 // 产品数据只在导入 feed 时变：最近一次导入的记录（成功或中途失败都会更新）当缓存键
 const dataVersion = () => getSetting('homeroots_last_feed') || '';
+// 产品展示里能看到的 = 在最近的库存价格 feed 里（active）且没被 BOSS 删除；t = 表别名前缀（如 'p.'）
+const shown = (t = '') => `${t}active = 1 AND ${t}deleted_at IS NULL`;
+// 最近一次删除 / 恢复的时间（分类计数、爆款排名的缓存键）
+const deletedVersion = () => getSetting('homeroots_deleted_v') || '';
 
 function client() {
   const { token, base } = config();
@@ -125,6 +129,6 @@ function mapOrderStatus(s) {
 }
 
 module.exports = {
-  COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting, dataVersion,
+  COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting, dataVersion, shown, deletedVersion,
   createOrder, orderStatus, costOf, splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
 };

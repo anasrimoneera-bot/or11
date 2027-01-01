@@ -13,7 +13,7 @@ let job = null; // Feed 导入：{ startedAt, startedBy, files: [名字], file, 
 const lastOf = (key) => { try { return JSON.parse(getSetting(key) || 'null'); } catch { return null; } };
 
 function status() {
-  const counts = db.prepare('SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products WHERE active = 1').get();
+  const counts = db.prepare(`SELECT COUNT(*) AS total, IFNULL(SUM(stock > 0), 0) AS in_stock FROM homeroots_products WHERE ${hr.shown()}`).get();
   return {
     running: job, last: lastOf('homeroots_last_feed'), orders: lastOf('homeroots_last_order_sync'),
     feed_at: getSetting('homeroots_feed_at') || null, ...counts,
@@ -93,4 +93,6 @@ function startScheduler() {
   setTimeout(tick, 2 * 60 * 1000);
 }
 
-module.exports = { status, startFeedImport, syncOrders, startScheduler };
+const running = () => !!job;
+
+module.exports = { status, running, startFeedImport, syncOrders, startScheduler };

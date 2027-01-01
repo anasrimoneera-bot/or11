@@ -49,6 +49,9 @@ const ACTIONS = [
   { re: /^PUT \/products\/country-vat\/[^/]+$/, action: '修改国家增值税率', target: 'country_vat' },
   { re: /^POST \/products\/master-delete\/[^/]+$/, action: '从销售总表删除商品', target: 'master' },
   { re: /^PUT \/products\/category-zh\/[^/]+$/, action: '设置分类中文名', target: 'category' },
+  // DropHR（/api/homeroots/admin/…）
+  { re: /^POST \/delete-products$/, action: '删除 DropHR 产品', target: 'drophr' },
+  { re: /^POST \/restore-products$/, action: '恢复已删除的 DropHR 产品', target: 'drophr' },
 ];
 
 function describe(method, path) {
