@@ -518,12 +518,18 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_inventory_at ON homeroots_prod
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_families_parent ON homeroots_families(parent_sku)');
   // 产品表上也记一份父体编号（= homeroots_families.parent_sku，没有父子的为 NULL）：按父子合并的列表直接在产品表上分组，
-  // 配合 idx_homeroots_browse 覆盖索引，一页几十毫秒（联表分组要 0.5 秒）
+  // 配合 idx_homeroots_shown 覆盖索引，一页几十毫秒（联表分组要 0.5 秒）
   if (!cols.has('family')) {
     db.exec('ALTER TABLE homeroots_products ADD COLUMN family TEXT');
     db.exec('UPDATE homeroots_products SET family = (SELECT parent_sku FROM homeroots_families f WHERE f.ocid = homeroots_products.ocid) WHERE ocid IN (SELECT ocid FROM homeroots_families)');
   }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_browse ON homeroots_products(active, category_id, stock, family, ocid)');
+  // BOSS 在产品展示勾选删除的：deleted_at 不为空 = 已删除，哪里都不显示。导入 feed 不碰这两列，
+  // 所以以后重新上传 feed 也不会再出现，只能在「已删除的产品」里恢复（active 仍然只表示在不在最新 feed 里）
+  if (!cols.has('deleted_at')) db.exec('ALTER TABLE homeroots_products ADD COLUMN deleted_at TEXT');
+  if (!cols.has('deleted_by')) db.exec('ALTER TABLE homeroots_products ADD COLUMN deleted_by TEXT');
+  db.exec('DROP INDEX IF EXISTS idx_homeroots_browse');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_shown ON homeroots_products(active, deleted_at, category_id, stock, family, ocid)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_deleted ON homeroots_products(deleted_at) WHERE deleted_at IS NOT NULL');
   db.exec('CREATE INDEX IF NOT EXISTS idx_homeroots_family ON homeroots_products(family)');
   db.exec(`CREATE TABLE IF NOT EXISTS homeroots_categories (
     c_id INTEGER PRIMARY KEY,
