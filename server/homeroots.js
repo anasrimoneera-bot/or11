@@ -1,7 +1,5 @@
-// DropHR（HomeRoots）接口：Personal Access Token（Bearer），只有美国。
-// 产品列表 GET /v1/buyer/product/list（每页 50，可按 category_id / status 筛），
-// 价格库存 GET /v2/buyer/inventory/info/{ocid}（逐个查），下单 POST /v1/buyer/orders，
-// 订单状态 GET /v1/buyer/orders/status?po_number=。
+// DropHR（HomeRoots），只有美国。产品数据只从 HomeRoots 后台导出的 Feed 文件来（homerootsFeed.js）；
+// API（Personal Access Token，Bearer）只用来下单 POST /v1/buyer/orders 和查订单状态 GET /v1/buyer/orders/status?po_number=。
 const axios = require('axios');
 const db = require('./db');
 const { getSetting, setSetting } = require('./settings');
@@ -10,24 +8,16 @@ const DEFAULT_BASE = 'https://api.homeroots.co';
 const COUNTRY = '美国';
 const HR_SKU = /^HR(\d+)$/i;
 
-// ERP 里的 SKU：'HR' + ocid
+// ERP 里的 SKU：'HR' + HomeRoots 的 SKU（= API 里的 ocid）
 const skuOf = (ocid) => `HR${ocid}`;
 const ocidOf = (sku) => { const m = HR_SKU.exec(String(sku || '').trim()); return m ? Number(m[1]) : null; };
 const isHrSku = (sku) => ocidOf(sku) != null;
 
-const splitList = (s) => String(s || '').split(/[\s,，]+/).map(x => x.trim()).filter(Boolean);
 function config() {
   return {
     token: getSetting('homeroots_token') || '',
     base: (getSetting('homeroots_base_url') || DEFAULT_BASE).replace(/\/+$/, ''),
-    enabled: getSetting('homeroots_enabled') === '1',
-    categoryIds: splitList(getSetting('homeroots_category_ids')),
-    statuses: splitList(getSetting('homeroots_statuses')),
-    // 产品列表一轮 = 把全部 分类 × 等级 翻一遍，可以跨好几次同步。listCycle = 正在翻的这一轮的开始时间（没有 = 不在翻）；
-    // lastListAt = 最近一轮完整翻完的那一轮的开始时间；listDoneAt = 上一轮结束的时间
-    listCycle: getSetting('homeroots_list_cycle') || null,
-    lastListAt: getSetting('homeroots_last_list_at') || null,
-    listDoneAt: getSetting('homeroots_list_done_at') || null,
+    enabled: getSetting('homeroots_enabled') === '1', // 自动查订单状态
   };
 }
 const hasApi = () => !!config().token;
@@ -62,37 +52,6 @@ function apiError(e) {
 }
 const call = (fn) => fn(client()).then(r => r.data, (e) => { throw apiError(e); });
 
-// 产品列表必须带 category_id（分类 c_id）和 status（产品等级），不带返回 422
-const listProducts = (params) => call(c => c.get('/v1/buyer/product/list', { params }));
-const STATUSES = ['basic', 'bronze', 'silver', 'gold', 'platinum', 'diamond'];
-// 分类树（HomeRoots 网站自己用的公开接口）：{ 序号: { c_id, c_name, c_is_active, children: { … } } }
-const categoryTree = () => call(c => c.get('/v2/buyer/get-categories-tree'));
-// 分类树 → 最底层的有效分类 [{ id, name }]（产品挂在最底层分类上，上层不重复查）
-function leafCategories(tree) {
-  const out = [];
-  const list = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
-  const walk = (node) => {
-    if (!node || String(node.c_is_active) === '0') return;
-    const kids = list(node.children);
-    if (!kids.length && Number.isInteger(Number(node.c_id))) out.push({ id: Number(node.c_id), name: node.c_name || '' });
-    kids.forEach(walk);
-  };
-  list(tree?.data ?? tree).forEach(walk);
-  return out;
-}
-// 分类树 → 全部分类 [{ id, name, parent, level, active }]（存表给产品页做分类导航）
-function flattenCategories(tree) {
-  const out = [];
-  const list = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
-  const walk = (node, parent, level) => {
-    if (!node || !Number.isInteger(Number(node.c_id))) return;
-    out.push({ id: Number(node.c_id), name: node.c_name || '', parent, level, active: String(node.c_is_active) === '0' ? 0 : 1 });
-    list(node.children).forEach(k => walk(k, Number(node.c_id), level + 1));
-  };
-  list(tree?.data ?? tree).forEach(n => walk(n, 0, 0));
-  return out;
-}
-const inventoryInfo = (ocid) => call(c => c.get(`/v2/buyer/inventory/info/${encodeURIComponent(ocid)}`));
 const createOrder = (body) => call(c => c.post('/v1/buyer/orders', body));
 const orderStatus = (po) => call(c => c.get('/v1/buyer/orders/status', { params: { po_number: po } }));
 
@@ -165,6 +124,5 @@ function mapOrderStatus(s) {
 
 module.exports = {
   COUNTRY, DEFAULT_BASE, skuOf, ocidOf, isHrSku, config, hasApi, setSetting,
-  listProducts, STATUSES, categoryTree, leafCategories, flattenCategories, inventoryInfo, createOrder, orderStatus, costOf,
-  splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
+  createOrder, orderStatus, costOf, splitName, buildOrderPayload, pushOrder, mapOrderStatus, product, unitCost, orderSupplier, firstImage,
 };

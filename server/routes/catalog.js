@@ -313,7 +313,7 @@ const BEST_SOURCES = {
   drophr: {
     countries: [homeroots.COUNTRY],
     lastChange: () => Q_HR_UPDATED.get().at,
-    scopeJoin: () => 'JOIN homeroots_products m ON m.sku = d.code',
+    scopeJoin: () => 'JOIN homeroots_products m ON m.sku = d.code AND m.active = 1',
     info: (country, codes) => db.prepare(`
       SELECT sku, title, stock, images, price, sales_price, sales_start, sales_end, shipping_cost
       FROM homeroots_products WHERE sku IN (${inList(codes)})

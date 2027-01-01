@@ -4,7 +4,7 @@ import api from '../api';
 import BestsellerPanel, { ViewTabs } from '../components/BestsellerPanel.jsx';
 import CopyButton from '../components/CopyButton.jsx';
 
-// DropHR（HomeRoots，只有美国）：产品由系统设置里配置的 API 自动同步；价格为算好的最终价（含运费和加价）
+// DropHR（HomeRoots，只有美国）：产品由管理员在系统设置里导入 HomeRoots 的 Feed 文件；价格为算好的最终价（含运费和加价）
 const PAGE_SIZE = 24;
 const BEST_COUNTRIES = [{ name: '美国', code: 'US' }];
 
@@ -98,7 +98,7 @@ export default function DropHR() {
         <div className="text-center text-gray-400 py-10">加载中…</div>
       ) : data.rows.length === 0 ? (
         <div className="bg-white rounded-xl shadow p-10 text-center text-gray-400">
-          {query || inStock || category ? '没有符合条件的产品' : '还没有 DropHR 产品：请管理员在「系统设置 → DropHR（HomeRoots）API」填好 Token 后同步'}
+          {query || inStock || category ? '没有符合条件的产品' : '还没有 DropHR 产品：请管理员在「系统设置 → DropHR（HomeRoots）」导入 HomeRoots 的 Feed 文件'}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -116,7 +116,7 @@ export default function DropHR() {
               <div className="p-3 flex-1 flex flex-col gap-1">
                 <div className="text-xs text-blue-600 font-mono">SKU: {p.sku}</div>
                 <div className="text-sm text-gray-800 line-clamp-2 min-h-[2.5rem]" title={p.title || ''}>{p.title || '—'}</div>
-                <div className="mt-auto text-lg font-semibold text-gray-900">{p.price != null ? `$${p.price.toFixed(2)}` : '价格待同步'}</div>
+                <div className="mt-auto text-lg font-semibold text-gray-900">{p.price != null ? `$${p.price.toFixed(2)}` : '暂无价格'}</div>
               </div>
             </Link>
           ))}

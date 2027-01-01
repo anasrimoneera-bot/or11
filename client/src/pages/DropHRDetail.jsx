@@ -67,7 +67,7 @@ export default function DropHRDetail() {
           <div className="grid grid-cols-2 gap-3 border-t pt-4">
             <div className="rounded-lg bg-brand-50 p-3">
               <div className="text-xs text-brand">采购价（含运费）</div>
-              <div className="text-xl font-bold text-gray-900">{item.price != null ? `$${item.price.toFixed(2)}` : '价格待同步'}</div>
+              <div className="text-xl font-bold text-gray-900">{item.price != null ? `$${item.price.toFixed(2)}` : '暂无价格'}</div>
             </div>
             <div className="rounded-lg bg-green-50 p-3">
               <div className="text-xs text-green-700">库存</div>
@@ -75,13 +75,14 @@ export default function DropHRDetail() {
               {item.eta && <div className="text-xs text-gray-500 mt-0.5">预计 {item.eta} 到货</div>}
             </div>
           </div>
+          {item.family?.length > 1 && <Variants item={item} listBase={listBase} />}
           {item.leadtime != null && <div className="text-sm text-gray-600">备货时间：{item.leadtime} 天内发货</div>}
           {item.bullets.length > 0 && (
             <ul className="list-disc list-inside text-sm text-gray-700 space-y-1">
               {item.bullets.map((b, i) => <li key={i}>{b}</li>)}
             </ul>
           )}
-          {item.inventory_at && <div className="text-xs text-gray-400">价格库存更新于 {new Date(item.inventory_at).toLocaleString()}</div>}
+          {item.inventory_at && <div className="text-xs text-gray-400">价格库存更新于 {new Date(item.inventory_at).toLocaleString()}（HomeRoots Feed）</div>}
         </div>
       </div>
 
@@ -105,6 +106,30 @@ export default function DropHRDetail() {
           <div className="text-sm text-gray-700 whitespace-pre-line break-words">{item.description}</div>
         </div>
       )}
+    </div>
+  );
+}
+
+// 同一组父子变体的全部款式（HomeRoots parent_child feed）：点哪个就打开那个子体
+function Variants({ item, listBase }) {
+  const label = (v) => v.map(x => `${x.type}: ${x.value}`).join(' · ') || '—';
+  return (
+    <div className="space-y-2 border-t pt-3">
+      <div className="text-sm text-gray-600">共 {item.family.length} 款</div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto">
+        {item.family.map(m => (
+          <Link key={m.sku} to={`${listBase}/${encodeURIComponent(m.sku)}`} replace title={m.title || m.sku}
+            className={`rounded-lg border p-2 text-xs flex gap-2 items-center ${m.sku === item.sku ? 'border-brand bg-brand-50' : 'border-gray-200 hover:border-gray-300'}`}>
+            <div className="w-10 h-10 shrink-0 rounded bg-gray-50 overflow-hidden flex items-center justify-center">
+              {m.image_url ? <img src={m.image_url} alt="" loading="lazy" className="w-full h-full object-contain" /> : <span className="text-gray-300">🏠</span>}
+            </div>
+            <div className="min-w-0">
+              <div className="text-gray-900 line-clamp-2 break-words">{label(m.variants)}</div>
+              <div className="text-gray-500">{m.price != null ? `$${m.price.toFixed(2)}` : '暂无价格'} · {m.stock > 0 ? `库存 ${m.stock}` : '缺货'}</div>
+            </div>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
