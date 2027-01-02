@@ -76,7 +76,8 @@ const stemHits = (kw, stems) => {
   return stems.filter(s => hit(kws, s)).length;
 };
 // 介词 / 连词 / 冠词：比较关键词和种子词、标题时不算（tisch mit 6 stühlen set ≈ outdoor tisch und stühle set）
-const STOP = new Set('mit und für von aus der die das with for and of the de la le les et pour avec du des con per di del para el los las'.split(' '));
+const STOP = new Set(('mit und für von aus der die das with for and or of the a an in on to de la le les et pour avec du des con per di del da '
+  + 'para el los las').split(' '));
 const content = (s) => words(s).filter(w => !STOP.has(w));
 const stemsOf = (title) => [...new Set(content(String(title || '').replace(BRAND_WORDS, ' ').replace(MEASURE, ' ')))]
   .filter(w => w.length >= 4 && !COLOURS.has(w) && !/\d/.test(w));
@@ -107,6 +108,71 @@ function suggestPrefixes(title, site = 'US') {
   const list = [(english ? w.slice(-2) : w.slice(0, 2)).join(' '), seed];
   if (!english) list.push(w.find(x => x.length >= 8 && !STOP.has(x)));
   return [...new Set(list.filter(Boolean))].slice(0, 3);
+}
+
+// ---------- 去亚马逊搜的词：产品核心词 + 使用场景词 ----------
+// 核心词 = 标题里产品名那一段（去掉品牌、件数尺寸、颜色、mit / with 后面的配置，最多 4 个词；英文站取最后 3 个词，前面有 twin / queen 这类尺寸就带上），
+// 标题里有材质（rattan、holz…）而核心词里没有就补上；场景词 = 同一类使用场景里标题没写的 2 个（garten → balkon、terrasse），
+// 标题没写用在哪、但有 for / für … 就用它后面的词；都没有就只搜核心词
+const SCENES = {
+  EN: { outdoor: ['patio', 'balcony', 'garden'], indoor: ['living room', 'dining room', 'kitchen', 'bedroom'] },
+  DE: { outdoor: ['balkon', 'terrasse', 'garten'], indoor: ['wohnzimmer', 'esszimmer', 'küche', 'schlafzimmer'] },
+  FR: { outdoor: ['balcon', 'terrasse', 'jardin'], indoor: ['salon', 'salle à manger', 'cuisine', 'chambre'] },
+  IT: { outdoor: ['balcone', 'terrazzo', 'giardino'], indoor: ['soggiorno', 'sala da pranzo', 'cucina', 'camera da letto'] },
+  ES: { outdoor: ['balcón', 'terraza', 'jardín'], indoor: ['salón', 'comedor', 'cocina', 'dormitorio'] },
+};
+const FIT_SIZES = ['twin', 'full', 'queen', 'king'];
+const trimStop = (ws) => {
+  let a = 0;
+  let b = ws.length;
+  while (a < b && STOP.has(ws[a])) a++;
+  while (b > a && STOP.has(ws[b - 1])) b--;
+  return ws.slice(a, b);
+};
+function amazonSearches(title, site = 'US') {
+  const t = String(title || '').replace(BRAND_WORDS, ' ').replace(/\s+/g, ' ').trim();
+  const english = site === 'US' || site === 'UK';
+  const parts = t.replace(MEASURE, '|').split('|').map(s => s.replace(CLAUSE, '').trim()).filter(Boolean);
+  const seg = /^\s*\d/.test(t) ? parts.slice().sort((a, b) => words(b).length - words(a).length)[0] : parts[0];
+  const all = words(seg || '').filter(x => !COLOURS.has(x) && !/\d/.test(x));
+  let core;
+  if (english) {
+    const w = all.filter(x => !STOP.has(x));
+    core = w.slice(-3);
+    const size = w.find(x => FIT_SIZES.includes(x));
+    if (size && !core.includes(size)) core = [size, ...core];
+  } else {
+    // 德 / 法 / 意 / 西：前 4 个实词，中间的 de / da 之类留着（salon de jardin、set da pranzo）
+    core = [];
+    for (const x of all) { if (!STOP.has(x) && core.filter(y => !STOP.has(y)).length >= 4) break; core.push(x); }
+    core = trimStop(core);
+  }
+  if (!core.length) return { core: '', scenes: [] };
+  const mat = words(t).find(x => MATERIAL.some(([, xs]) => xs.some(m => x === m || (m.length >= 4 && x.includes(m)))));
+  if (mat && !core.some(x => x.includes(mat) || mat.includes(x))) core = english ? [mat, ...core] : [...core, mat];
+  const coreText = core.join(' ');
+  const titleText = words(t).join(' ');
+  const scenes = [];
+  // 标题写了用在哪（for kitchen、für den Balkon）就先搜这个
+  const use = trimStop(words(t.match(/\s(?:for|für|pour|per|para)\s+([^,;()]+)/i)?.[1] || '').filter(x => !COLOURS.has(x) && !/\d/.test(x))).slice(0, 2);
+  if (use.length) scenes.push(`${coreText} ${use.join(' ')}`);
+  // 同一类场景里标题没写的：把核心词里的场景词换掉（garten essgruppe → essgruppe balkon）；换完只剩 1 个词就整个核心词后面加（salon de jardin balcon）
+  const lang = english ? 'EN' : site;
+  const place = groupsIn(t, PLACE, true).find(g => SCENES[lang]?.[g]);
+  if (place) {
+    // 场景词连同前面的介词一起去掉（da giardino、de jardin）
+    const kept = [];
+    for (const x of core) {
+      if (groupsIn(x, PLACE, true).length) { if (STOP.has(kept[kept.length - 1])) kept.pop(); } else kept.push(x);
+    }
+    const rest = trimStop(kept);
+    const base = rest.filter(x => !STOP.has(x)).length >= 2 ? rest.join(' ') : coreText;
+    for (const s of SCENES[lang][place]) {
+      if (scenes.length >= 2) break;
+      if (!hasPhrase(titleText, s) && !use.join(' ').includes(s)) scenes.push(`${base} ${s}`);
+    }
+  }
+  return { core: coreText, scenes: scenes.slice(0, 2) };
 }
 
 // ---------- 产品规格：件数 / 人数 / 材质 / 颜色，关键词和它对不上就不是这个产品（7 件套 vs 9-teilig、4 personen；rattan vs holz）----------
@@ -603,6 +669,6 @@ function weekStart(now = Date.now()) {
 const weekUsed = () => db.prepare('SELECT IFNULL(SUM(credits), 0) AS c FROM xydc_calls WHERE at >= ?').get(weekStart()).c;
 
 module.exports = {
-  settings, productInfo, suggestSeeds, suggestPrefixes, ownAsins, estimate, research, enqueue, resume, weekStart, weekUsed, AMAZON, amazonQuery,
+  settings, productInfo, suggestSeeds, suggestPrefixes, ownAsins, estimate, research, enqueue, resume, weekStart, weekUsed, AMAZON, amazonQuery, amazonSearches,
   score, classify, variantHits, growthOf, words, specOf, mismatchOf,
 };
