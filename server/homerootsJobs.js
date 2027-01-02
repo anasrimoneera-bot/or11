@@ -20,7 +20,7 @@ function status() {
   };
 }
 
-// 导入上传的 Feed 文件（可以一次传 1~3 个）：files = [{ path, name }]，导完子进程会删掉这些临时文件
+// 导入上传的 Feed 文件（可以一次传 1~4 个）：files = [{ path, name, gz }]，导完子进程会删掉这些临时文件
 function startFeedImport(files, startedBy) {
   if (job) return Promise.resolve({ skipped: true });
   job = { startedAt: new Date().toISOString(), startedBy, files: files.map(f => f.name), file: null, kind: null, rows: 0 };

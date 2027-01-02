@@ -627,6 +627,7 @@ function HomerootsCard() {
   const [feedFiles, setFeedFiles] = useState([]);
   const [pickerKey, setPickerKey] = useState(0); // 传完清空文件选择框
   const [upload, setUpload] = useState(null); // 上传进度 %
+  const [packing, setPacking] = useState(''); // 正在压缩的文件名
   const load = () => api.get('/homeroots/admin/config').then(r => {
     setCfg(r.data);
     setF(p => ({ ...p, base_url: r.data.base_url, enabled: r.data.enabled }));
@@ -640,11 +641,15 @@ function HomerootsCard() {
   }, [cfg]);
   const importFeeds = () => run('feed', async () => {
     const fd = new FormData();
-    feedFiles.forEach(file => fd.append('files', file));
-    setUpload(0);
     try {
+      for (const file of feedFiles) {
+        setPacking(file.name);
+        fd.append('files', await gzipCsv(file));
+      }
+      setPacking('');
+      setUpload(0);
       await api.post('/homeroots/admin/feed', fd, { timeout: 0, onUploadProgress: e => e.total && setUpload(Math.round(e.loaded / e.total * 100)) });
-    } finally { setUpload(null); }
+    } finally { setPacking(''); setUpload(null); }
     setFeedFiles([]);
     setPickerKey(k => k + 1);
     await load();
@@ -686,22 +691,24 @@ function HomerootsCard() {
       <div className="space-y-2 text-sm">
         <div className="font-medium">📄 导入 Feed 文件</div>
         <div className="text-xs text-gray-500">
-          HomeRoots 后台 → Data Feeds → Export to File，下载 <b>Inventory &amp; Pricing Feed</b>（价格库存，建议每天导一次）、
-          <b>Product Info Feed</b>（产品资料，有新品时导）、<b>parent_child</b>（父子款式）。可以一次选 1~3 个，系统按表头自动认是哪种。
+          HomeRoots 后台 → Data Feeds → Export to File，一共四个文件：<b>inventory_and_pricing.csv</b>（价格库存，建议每天导一次）、
+          <b>dropshipping_newness.csv</b>（新品资料，有新品时和价格库存一起导，新品马上上架）、<b>parentChild.xlsx</b>（父子款式，有新品时一起导）、
+          <b>dropshipping.csv</b>（全部产品资料，三百多 MB，偶尔导一次补全资料）。可以一次选 1~4 个，系统按表头自动认是哪种；
+          CSV 会先在浏览器里压缩再上传（dropshipping.csv 385MB 只传约 29MB）。
           完整的库存价格 Feed 里没有的产品会下架（不显示、库存清 0），以后的 Feed 里又有就自动恢复。
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input key={pickerKey} type="file" multiple accept=".csv,.xlsx" className="text-xs" disabled={!!busy || !!s.running}
-            onChange={e => setFeedFiles([...e.target.files].slice(0, 3))} />
+            onChange={e => setFeedFiles([...e.target.files].slice(0, 4))} />
           <button onClick={importFeeds} disabled={!!busy || !!s.running || !feedFiles.length} className="btn btn-primary text-sm">
-            {upload != null ? `上传中 ${upload}%` : s.running ? '导入中...' : `上传并导入${feedFiles.length ? `（${feedFiles.length} 个）` : ''}`}
+            {packing ? `压缩中 ${packing}...` : upload != null ? `上传中 ${upload}%` : s.running ? '导入中...' : `上传并导入${feedFiles.length ? `（${feedFiles.length} 个）` : ''}`}
           </button>
         </div>
         <div className="text-xs text-gray-500 space-y-1">
           <div>在售产品 {s.total || 0} 个，有库存 {s.in_stock || 0} 个{s.feed_at ? ` · 价格库存更新于 ${new Date(s.feed_at).toLocaleString()}` : ''}</div>
           {s.running && (
             <div className="text-brand">
-              导入中：{s.running.file ? `${s.running.file}（${FEED_KIND[s.running.kind] || '识别中'}），已处理 ${s.running.rows} 行` : `准备中（${s.running.files.join('、')}）`}
+              导入中：{s.running.file ? `${s.running.file}（${kindLabel(s.running.kind, s.running.file) || '识别中'}），已处理 ${s.running.rows} 行` : `准备中（${s.running.files.join('、')}）`}
             </div>
           )}
           {last && (
@@ -744,13 +751,23 @@ function HomerootsCard() {
   );
 }
 
+// 大 CSV 先在浏览器里 gzip 再传（dropshipping.csv 385MB → 约 29MB），服务器边解压边导入；xlsx 本身是压缩包，不再压
+async function gzipCsv(file) {
+  if (!/\.csv$/i.test(file.name) || typeof CompressionStream === 'undefined') return file;
+  const blob = await new Response(file.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  return new File([blob], `${file.name}.gz`, { type: 'application/gzip' });
+}
+
 // DropHR Feed 导入结果（server/workers/homerootsFeedImport.js 的 done 结果）
 const FEED_KIND = { inventory: '库存价格', product: '产品资料', parent_child: '父子关系' };
+// 新品文件和全量产品资料表头一样，按文件名区分
+const kindLabel = (kind, name) => (kind === 'product' && /newness/i.test(name || '') ? '新品资料' : FEED_KIND[kind]);
 function hrFeedSummary(last) {
   const parts = (last.files || []).map((f) => {
-    let t = `${FEED_KIND[f.kind] || f.kind} ${f.rows} 行`;
+    let t = `${kindLabel(f.kind, f.name) || f.kind} ${f.rows} 行`;
+    if (f.kind === 'product' && f.added) t += `（新产品 ${f.added} 个）`;
     if (f.kind === 'inventory') {
-      if (f.added) t += `（新产品 ${f.added} 个）`;
+      if (f.added) t += `（新上架 ${f.added} 个）`;
       if (f.partial) t += '，行数少于现有产品的一半，当作部分更新、没下架其他产品';
       else if (f.removed) t += `，${f.removed} 个不在 feed 里已下架`;
       if (f.drops) t += `，${f.drops} 个库存减少记入爆款分析`;

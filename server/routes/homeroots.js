@@ -15,16 +15,17 @@ const { priceFactor, toPrice } = require('./catalog');
 const router = express.Router();
 router.use(authRequired);
 
-// Feed 文件先存到临时目录（Product Info Feed 三百多 MB），导入子进程用完就删
+// Feed 文件先存到临时目录（dropshipping.csv 三百多 MB；网页会先 gzip 成 .csv.gz 再传），导入子进程用完就删
 const FEED_TMP = path.join(__dirname, '..', '..', 'data', 'uploads-tmp');
 fs.mkdirSync(FEED_TMP, { recursive: true });
+const FEED_EXT = /\.(csv|csv\.gz|xlsx)$/i;
 const feedUpload = multer({
   storage: multer.diskStorage({
     destination: FEED_TMP,
-    filename: (req, file, cb) => cb(null, `homeroots-feed-${Date.now()}-${Math.random().toString(36).slice(2)}${/\.xlsx$/i.test(file.originalname) ? '.xlsx' : '.csv'}`),
+    filename: (req, file, cb) => cb(null, `homeroots-feed-${Date.now()}-${Math.random().toString(36).slice(2)}.${FEED_EXT.exec(file.originalname)[1].toLowerCase()}`),
   }),
-  limits: { fileSize: 1024 * 1024 * 1024, files: 3 },
-  fileFilter: (req, file, cb) => cb(null, /\.(csv|xlsx)$/i.test(file.originalname)),
+  limits: { fileSize: 1024 * 1024 * 1024, files: 4 },
+  fileFilter: (req, file, cb) => cb(null, FEED_EXT.test(file.originalname)),
 });
 
 const parse = (s, fallback) => { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } };
@@ -319,16 +320,17 @@ router.post('/admin/sync-orders', settingsPerm, async (req, res) => {
   try { res.json({ ok: true, ...(await jobs.syncOrders()) }); } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
-// 上传 HomeRoots 后台导出的 Feed 文件（1~3 个，CSV / XLSX，按表头认类型），后台子进程导入，进度看 /admin/config 的 sync.running
+// 上传 HomeRoots 后台导出的 Feed 文件（1~4 个，CSV / CSV.GZ / XLSX，按表头认类型），后台子进程导入，进度看 /admin/config 的 sync.running
 router.post('/admin/feed', settingsPerm, (req, res) => {
   if (jobs.status().running) return res.status(409).json({ error: '正在导入上一批 Feed，请等它导完' });
-  feedUpload.array('files', 3)(req, res, (err) => {
-    const files = (req.files || []).map(f => ({ path: f.path, name: f.originalname }));
+  feedUpload.array('files', 4)(req, res, (err) => {
+    const files = (req.files || []).map(f => ({ path: f.path, name: f.originalname.replace(/\.gz$/i, ''), gz: /\.gz$/i.test(f.originalname) }));
     if (err) {
       files.forEach(f => fs.rm(f.path, { force: true }, () => {}));
-      return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? '单个文件超过 1GB' : err.message || '上传失败' });
+      const error = { LIMIT_FILE_SIZE: '单个文件超过 1GB', LIMIT_FILE_COUNT: '一次最多 4 个文件' }[err.code] || err.message || '上传失败';
+      return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error });
     }
-    if (!files.length) return res.status(400).json({ error: '请选择 Feed 文件（.csv / .xlsx）' });
+    if (!files.length) return res.status(400).json({ error: '请选择 Feed 文件（.csv / .xlsx，最多 4 个）' });
     if (jobs.status().running) {
       files.forEach(f => fs.rm(f.path, { force: true }, () => {}));
       return res.status(409).json({ error: '正在导入上一批 Feed，请等它导完' });
