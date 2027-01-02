@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api';
 import { copyText } from './CopyButton.jsx';
+import { BOOKMARKLET } from './amazonBookmarklet.js';
 
 // 蓝海关键词（西柚洞察）：只有 BOSS 和有「关键词研究」权限的管理员看得到（西柚数据只能公司内部用，分销商没有入口）。
 // 研究按产品父子组保存，同一组的子体共用；关键词提到某几款才有的尺寸 / 颜色时，只算那几款的词
@@ -12,12 +13,13 @@ const TIERS = [
 ];
 const TIER = Object.fromEntries(TIERS.map(t => [t.key, t]));
 const REASON = {
-  brand: '品牌词', info: '信息类', asin: '含 ASIN', irrelevant: '不相关', other_product: '别的产品', low_volume: '搜索量太少',
+  brand: '品牌词', info: '信息类', asin: '含 ASIN', irrelevant: '不相关', other_product: '别的产品', low_volume: '搜索量太少', no_data: '西柚没有搜索量',
   weak: '分数低', sibling: '属于其他款式',
 };
 const STEPS = [['asins', '找参考商品'], ['competitors', '看竞品流量词'], ['related', '以词找词'], ['metrics', '补指标'], ['trends', '查趋势'],
   ['competition', '查头部竞争'], ['saving', '保存']];
 const DIFF = { easy: '容易', normal: '一般', difficult: '难', very_difficult: '很难' };
+const SEED_FROM = { manual: '手填', competitors: '参考 ASIN 的流量词', title: '从标题推的' };
 const CUR = { US: '$', UK: '£', DE: '€', FR: '€', IT: '€', ES: '€' };
 const STOP = new Set('a an the for with and or of in on to by at from'.split(' '));
 const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
@@ -64,6 +66,10 @@ export default function KeywordPanel({ source, country, code }) {
   const [tab, setTab] = useState('blue');
   const [shown, setShown] = useState(50);
   const [manual, setManual] = useState('');
+  const [found, setFound] = useState([]);   // 亚马逊搜到的前 30 个（带标题、主图）
+  const [amz, setAmz] = useState(null);     // { zip, location, waiting }
+  const amazonWin = useRef(null);
+  const openedAt = useRef(0);               // 点「去亚马逊搜」的时间：只收之后从亚马逊填回来的
   const cur = useRef('');
   cur.current = `${source}|${country}|${code}`;
   const load = () => {
@@ -72,12 +78,54 @@ export default function KeywordPanel({ source, country, code }) {
       .then(r => { if (cur.current === k) setInfo(r.data); })
       .catch(e => { if (cur.current === k) setInfo(e.response?.status === 403 ? { hidden: true } : { error: e.response?.data?.error || '加载失败' }); });
   };
-  useEffect(() => { setInfo(null); setErr(''); setTab('blue'); setShown(50); load(); /* eslint-disable-next-line */ }, [source, country, code]);
   useEffect(() => {
-    if (!info?.suggestion) return;
-    setSeeds(s => s || info.result?.params?.seeds?.join(', ') || info.suggestion.seeds.join(', '));
-    setAsins(a => a || info.suggestion.own_asins.join(', '));
+    setInfo(null); setErr(''); setTab('blue'); setShown(50); setSeeds(''); setAsins(''); setFound([]); setAmz(null);
+    openedAt.current = 0;
+    amazonWin.current = null;
+    load();
+    // eslint-disable-next-line
+  }, [source, country, code]);
+  // 参考 ASIN 默认用上次研究时从亚马逊取到的；种子词不再从标题推（常常没数据），不填就用竞品流量词
+  useEffect(() => {
+    if (info?.result?.params?.asins?.length) setAsins(a => a || info.result.params.asins.join(', '));
   }, [info]);
+  // 亚马逊页面上点书签后发回来的前 30 个 ASIN：只认我们打开的那个亚马逊页面
+  // 两条路：打开的亚马逊页面直接发消息过来；或者书签跳到 ERP 接收页（public/amazon-asins.html）写 localStorage。
+  // 只认这个面板刚点「去亚马逊搜」打开的那个站点、30 分钟内的
+  const host = info?.amazon?.host;
+  const query = info?.amazon?.query;
+  useEffect(() => {
+    if (!host) return undefined;
+    const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    // 必须是这个产品的标题在这个站点搜出来的（不会把别的产品的搜索结果填进来）
+    const apply = (d) => {
+      if (d?.type !== 'b2bsxlj-asins' || d.host !== host || norm(d.query) !== norm(query)) return false;
+      const list = (Array.isArray(d.asins) ? d.asins : []).filter(x => /^[A-Z0-9]{10}$/.test(x?.asin || '')).slice(0, 30).map(x => ({
+        asin: x.asin, title: String(x.title || '').slice(0, 200), image: /^https:\/\/m\.media-amazon\.com\//.test(x.image || '') ? x.image : null,
+      }));
+      setFound(list);
+      setAsins(list.map(x => x.asin).join(', '));
+      setAmz({ zip: String(d.zip || '').slice(0, 12), location: String(d.location || '').slice(0, 80) });
+      return true;
+    };
+    const onMsg = (e) => {
+      if (e.origin === `https://${host}` && (!amazonWin.current || e.source === amazonWin.current)) apply(e.data);
+    };
+    const fromStorage = () => {
+      let d = null;
+      try { d = JSON.parse(localStorage.getItem('b2bsxlj-asins') || 'null'); } catch { d = null; }
+      if (d && d.at >= openedAt.current && Date.now() - d.at < 30 * 60000 && apply(d)) localStorage.removeItem('b2bsxlj-asins');
+    };
+    const onStorage = (e) => { if (e.key === 'b2bsxlj-asins' && e.newValue) fromStorage(); };
+    window.addEventListener('message', onMsg);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', fromStorage);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', fromStorage);
+    };
+  }, [host, query]);
   // 研究中每 3 秒刷新一次
   const running = ['queued', 'running'].includes(info?.run?.status);
   useEffect(() => {
@@ -100,9 +148,27 @@ export default function KeywordPanel({ source, country, code }) {
   const brands = info.result?.params?.brands || [];
   const scoreOf = (k) => cands.find(c => c.keyword === k)?.score || 0;
 
+  const asinCount = asins.split(/[,，\s]+/).filter(a => /^[A-Z0-9]{10}$/i.test(a)).length;
+  const est = asinCount ? info.estimate : info.estimate_without_asins;
+  // 用产品页上的完整标题去亚马逊搜，每次随机挑一个这个国家的配送邮编；在打开的页面上点书签取前 30 个
+  const openAmazon = () => {
+    const a = info.amazon;
+    const zip = a.zips[Math.floor(Math.random() * a.zips.length)];
+    const url = `https://${a.host}/s?k=${encodeURIComponent(a.query)}&b2bzip=${encodeURIComponent(zip)}&b2bo=${encodeURIComponent(window.location.origin)}`;
+    openedAt.current = Date.now();
+    amazonWin.current = window.open(url, '_blank');
+    setAmz({ zip, waiting: true });
+  };
+  const removeFound = (asin) => {
+    const next = found.filter(x => x.asin !== asin);
+    setFound(next);
+    setAsins(asins.split(/[,，\s]+/).filter(a => a && a.toUpperCase() !== asin).join(', '));
+  };
+
   const run = async () => {
     const left = info.week.budget - info.week.used;
-    if (!window.confirm(`用西柚洞察研究这个产品的关键词，大约花 ${info.estimate} 额度（本周预算还剩 ${left}）。确定吗？`)) return;
+    const noAsins = asinCount ? '' : '\n\n还没有参考 ASIN：会改用西柚商品库按标题里的词找，常常找不到。建议先「去亚马逊搜」。';
+    if (!window.confirm(`用西柚洞察研究这个产品的关键词，大约花 ${est} 额度（本周预算还剩 ${left}）。确定吗？${noAsins}`)) return;
     setBusy(true);
     setErr('');
     try {
@@ -162,21 +228,57 @@ export default function KeywordPanel({ source, country, code }) {
       {info.site && !info.configured && <div className="text-sm text-gray-500">还没配置西柚洞察 MCP Token（系统设置 → 西柚洞察）</div>}
       {info.site && info.configured && (
         <div className="bg-gray-50 rounded-lg p-3 space-y-2 text-sm">
-          <div className="grid md:grid-cols-2 gap-2">
-            <label className="block">
-              <span className="text-xs text-gray-600">种子词（逗号分隔，最多 3 个；不填就从标题里取）</span>
-              <input className="field mt-1" value={seeds} onChange={e => setSeeds(e.target.value)} placeholder="例：memory foam mattress" />
-            </label>
-            <label className="block">
-              <span className="text-xs text-gray-600">参考 ASIN（选填；会自动加上同类畅销品）</span>
-              <input className="field mt-1 font-mono" value={asins} onChange={e => setAsins(e.target.value)} placeholder="B0XXXXXXXX, …" />
-            </label>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs text-gray-600">参考 ASIN（{asinCount} 个；亚马逊上用完整标题搜到的前 30 个自然结果）</span>
+              {info.amazon && (
+                <button type="button" className="btn btn-secondary text-xs py-1 px-2" onClick={openAmazon}
+                  title={`用完整标题在 ${info.amazon.host} 搜索，随机挑一个${info.country}的配送邮编`}>🔎 去亚马逊搜</button>
+              )}
+              {info.amazon && (
+                <a ref={el => { if (el) el.setAttribute('href', BOOKMARKLET); }} draggable
+                  onClick={e => { e.preventDefault(); alert('第一次用：把这个按钮拖到浏览器的书签栏，然后在亚马逊搜索结果页上点书签'); }}
+                  className="text-xs rounded border border-dashed border-brand text-brand px-2 py-0.5 cursor-move"
+                  title="拖到浏览器书签栏（只要一次）">📌 B2BSXLJ 抓 ASIN</a>
+              )}
+              {info.amazon && <span className="text-[11px] text-gray-400">第一次用先把 📌 拖到书签栏</span>}
+            </div>
+            {amz?.waiting && !found.length && (
+              <div className="text-xs text-brand">
+                已打开 {info.amazon.host}（配送邮编 {amz.zip}）：在那个页面上点书签「B2BSXLJ 抓 ASIN」，会自动改配送地址、取前 30 个填回这里
+              </div>
+            )}
+            {found.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-xs text-gray-500">
+                  亚马逊{amz?.location ? ` · 配送到 ${amz.location}` : amz?.zip ? ` · 邮编 ${amz.zip}` : ''} · 取到 {found.length} 个（不像的可以点 × 去掉）
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {found.map((x, i) => (
+                    <div key={x.asin} className="relative w-16 shrink-0" title={`${i + 1}. ${x.title}`}>
+                      <div className="w-16 h-16 bg-white rounded border overflow-hidden flex items-center justify-center">
+                        {x.image ? <img src={x.image} alt="" loading="lazy" className="w-full h-full object-contain" /> : <span className="text-gray-300 text-xs">{i + 1}</span>}
+                      </div>
+                      <div className="text-[10px] font-mono text-gray-500 truncate">{x.asin}</div>
+                      <button type="button" onClick={() => removeFound(x.asin)} aria-label="去掉"
+                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-gray-700/70 text-white text-[10px] leading-4">×</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <input className="field font-mono text-xs" value={asins} onChange={e => { setAsins(e.target.value); setFound([]); }}
+              placeholder="点「去亚马逊搜」后在亚马逊页面点书签自动填；也可以手动粘贴 B0XXXXXXXX, …" />
           </div>
+          <label className="block">
+            <span className="text-xs text-gray-600">种子词（选填，逗号分隔，最多 3 个；不填就用参考 ASIN 流量最大的词）</span>
+            <input className="field mt-1" value={seeds} onChange={e => setSeeds(e.target.value)} placeholder="不填自动选" />
+          </label>
           <div className="flex items-center gap-3 flex-wrap">
             <button className="btn btn-primary text-sm" disabled={busy || running} onClick={run}>
               {running ? '研究中…' : busy ? '提交中…' : info.result ? '🔄 重新研究' : '🔍 开始研究'}
             </button>
-            <span className="text-xs text-gray-500">大约 {info.estimate} 额度 · 本周已用 {info.week.used} / 预算 {info.week.budget}</span>
+            <span className="text-xs text-gray-500">大约 {est} 额度 · 本周已用 {info.week.used} / 预算 {info.week.budget}</span>
           </div>
           {running && (
             <div className="text-xs text-brand">
@@ -197,9 +299,18 @@ export default function KeywordPanel({ source, country, code }) {
               </button>
             ))}
             <span className="text-xs text-gray-400">
-              种子词：{(info.result.params?.seeds || []).join(' / ')} · 参考 ASIN {(info.result.params?.refs || []).length} 个
+              种子词：{(info.result.params?.seeds || []).join(' / ')}
+              {SEED_FROM[info.result.params?.seed_from] ? `（${SEED_FROM[info.result.params.seed_from]}）` : ''}
+              {' · '}参考 ASIN {(info.result.params?.refs || []).length} 个{info.result.params?.ref_source === 'amazon' ? '（亚马逊搜索）' : info.result.params?.ref_source ? '（西柚商品库）' : ''}
+              {info.result.params?.period === 'months12' && ' · 西柚近 7 天数据太少，按近 12 个月（搜索量是这段时间的周平均）'}
+              {info.result.params?.relevance_by === 'words' && ' · 相关度按词判断（西柚给不出）'}
             </span>
           </div>
+          {!cands.length && (
+            <div className="text-sm text-amber-700 bg-amber-50 rounded-lg p-3">
+              这次没找到关键词：参考 ASIN 太少，或者种子词在西柚没有数据。先点「🔎 去亚马逊搜」取参考 ASIN，种子词留空，再重新研究。
+            </div>
+          )}
           <div className="overflow-x-auto border rounded-lg">
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 text-xs text-gray-500">

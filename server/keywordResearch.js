@@ -65,8 +65,22 @@ const COLOURS = new Set(('black white grey gray dark light brown beige blue gree
   + 'anthracite natural multicolour multicolor and schwarz weiß weiss grau dunkelgrau hellgrau braun blau grün rot gelb rosa lila creme anthrazit natur '
   + 'noir blanc gris foncé clair marron bleu vert rouge jaune rose violet crème nero bianco grigio scuro chiaro marrone blu verde rosso giallo '
   + 'viola crema antracite negro blanco oscuro marrón azul rojo amarillo morado antracita').split(' '));
-const words = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, ' ').split(/\s+/)
+// 连字符连着的词拆开（Garten-Essgruppe → garten essgruppe，亚马逊搜索词里一般是分开写的）
+const words = (s) => String(s).toLowerCase().replace(/(\p{L})-(?=\p{L})/gu, '$1 ').replace(/[^\p{L}\p{N}\s'-]/gu, ' ').split(/\s+/)
   .map(w => w.replace(/^[-']+|[-']+$/g, '')).filter(w => w && w.length > 1 && !/^\d+$/.test(w));
+// 德语等的复合词：gartenmöbel 含 garten、polyrattan 含 rattan 都算同一个词（至少 4 个字母才按包含算）
+const hit = (kws, w) => kws.some(k => k === w || (w.length >= 4 && k.includes(w)) || (k.length >= 5 && w.includes(k)));
+const stemHits = (kw, stems) => {
+  const kws = words(kw);
+  return stems.filter(s => hit(kws, s)).length;
+};
+const stemsOf = (title) => [...new Set(words(String(title || '').replace(BRAND_WORDS, ' ').replace(MEASURE, ' ')))]
+  .filter(w => w.length >= 4 && !COLOURS.has(w) && !/\d/.test(w));
+// 非英文站的配件（罩子、垫子…）：只看关键词主体（mit / für … 前面），德语复合词看词尾（sitzkissen、gartenmöbelabdeckung）
+const ACCESSORY = new Set(('cover covers housse housses bâche coussin coussins copertura telo cuscino cuscini fodera '
+  + 'funda fundas cubierta lona cojín cojines').split(' '));
+const ACCESSORY_DE = ['abdeckung', 'abdeckhaube', 'abdeckplane', 'plane', 'hülle', 'auflage', 'auflagen', 'kissen', 'bezug', 'bezüge', 'ersatzteile'];
+const accessoryOf = (s) => words(String(s).replace(CLAUSE, '')).find(w => ACCESSORY.has(w) || ACCESSORY_DE.some(a => w.endsWith(a)));
 // 英文标题里产品名是名词短语的最后几个词（Garden Bench、… Memory Foam Mattress）；德 / 法 / 意 / 西产品名在前（Gartenbank、Banc de jardin）
 function suggestSeeds(title, site = 'US') {
   const t = String(title || '').replace(BRAND_WORDS, ' ').replace(/\s+/g, ' ').trim();
@@ -137,29 +151,36 @@ function headNoun(kw, attrWords) {
 // 档位：blue 蓝海 / promising 潜力 / red 红海 / off 不适用（reason 说明为什么）
 function classify(c, ctx, s) {
   const kw = c.keyword;
-  // 英文站：产品名词不在标题 / 种子词里（topper、cover、frame…）→ 是别的产品，西柚也说很相关的除外
-  if (ctx.english && !(c.relevance >= s.minRelevance)) {
-    const head = headNoun(kw, ctx.attrWords);
+  // 英文站：产品名词不在标题 / 种子词里（topper、cover、frame…）→ 是别的产品，西柚也说很相关的除外；
+  // 其他站：关键词主体是配件（产品本身是配件的不算）
+  if (!(c.relevance >= s.minRelevance)) {
+    const head = ctx.english ? headNoun(kw, ctx.attrWords) : null;
     if (head && !ctx.typeWords.has(head)) return { tier: 'off', reason: 'other_product' };
+    if (!ctx.english && !ctx.accessory && accessoryOf(kw)) return { tier: 'off', reason: 'other_product' };
   }
   if (ctx.brands.some(b => hasPhrase(kw, b))) return { tier: 'off', reason: 'brand' };
   if (INFO_PHRASES.some(p => hasPhrase(kw, p))) return { tier: 'off', reason: 'info' };
   if (/\bb0[a-z0-9]{8}\b/i.test(kw)) return { tier: 'off', reason: 'asin' };
-  // 有西柚相关度就按它；没有（没找到参考 ASIN、或只出现在竞品流量词里）：包含某个种子词的每个词，
-  // 或者至少 2 个竞品靠它拿流量、又和种子词有共同词
+  // 有西柚相关度就按它；没有（没参考 ASIN、只出现在竞品流量词里、或这个站点西柚给不出相关度）按词判断：
+  // 包含某个种子词的每个词 / 买家搜这个词点得最多的商品在我们的参考 ASIN 里 / 有 2 个标题里的词 /
+  // 至少 2 个竞品靠它拿流量、又和标题或种子词有共同词 → 相关；只有 1 个标题里的词 → 沾边（最多算潜力）
   let relevant;
   let broad;
   if (c.relevance != null) {
     relevant = c.relevance >= s.minRelevance;
     broad = c.relevance >= 40;
   } else {
-    const kwWords = new Set(words(kw));
-    const seedMatch = ctx.seeds.some(sd => words(sd).every(w => kwWords.has(w)));
-    relevant = seedMatch || ((c.competitor_refs || 0) >= 2 && ctx.seedWords.some(w => kwWords.has(w)));
-    broad = relevant;
+    const kws = words(kw);
+    const seedMatch = ctx.seeds.some(sd => words(sd).every(w => hit(kws, w)));
+    const titleHits = (ctx.titleStems || []).filter(w => hit(kws, w)).length;
+    const clicked = (c.top_asins || []).some(a => ctx.refSet?.has(a));
+    relevant = seedMatch || clicked || titleHits >= 2
+      || ((c.competitor_refs || 0) >= 2 && (titleHits >= 1 || ctx.seedWords.some(w => hit(kws, w))));
+    broad = relevant || titleHits >= 1;
   }
   if (!broad) return { tier: 'off', reason: 'irrelevant' };
-  if ((c.volume || 0) < s.minVolume) return { tier: 'off', reason: 'low_volume' };
+  if (c.volume == null) return { tier: 'off', reason: 'no_data' };
+  if (c.volume < s.minVolume) return { tier: 'off', reason: 'low_volume' };
   if (c.difficulty_tier === 'difficult' || c.difficulty_tier === 'very_difficult' || (c.top3_click || 0) >= 0.6) return { tier: 'red' };
   if (relevant && c.score >= 70) return { tier: 'blue' };
   if (c.score >= 50) return { tier: 'promising' };
@@ -195,10 +216,22 @@ function variantHits(kw, variants) {
 
 const median = (a) => { const s = a.filter(x => x != null).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
-// 开始前估算要花的额度（按西柚计费规则，和设计里一样：2 个种子词、10 个参考 ASIN 约 230）
-function estimate(seedCount, withRefs = true) {
-  return 10 + 3 * 10 + seedCount * (withRefs ? 50 : 10) + 15 + 60 + 10;
+// 开始前估算要花的额度（按西柚计费规则）：参考 ASIN 来自亚马逊时查 20 个的品牌（40），否则西柚商品库找（10）；
+// 3 个竞品流量词 30、每个种子词 50、补指标 15、趋势 60、头部竞争 10
+function estimate(seedCount, fromAmazon = true) {
+  return (fromAmazon ? 40 : 10) + 3 * 10 + seedCount * 50 + 15 + 60 + 10;
 }
+
+// ---------- 亚马逊：各站点域名和随机配送邮编（大城市，避开海岛 / 偏远地区），搜索词 = 产品页上的完整标题去掉我们的占位品牌 ----------
+const AMAZON = {
+  US: { host: 'www.amazon.com', zips: ['10001', '90012', '60601', '77002', '85004', '19103', '78205', '92101', '75201', '95113', '98101', '33131', '30303', '02108', '80202'] },
+  UK: { host: 'www.amazon.co.uk', zips: ['SW1A 1AA', 'M1 1AE', 'B1 1BB', 'LS1 1UR', 'G1 1XQ', 'L1 8JQ', 'BS1 4DJ', 'EH1 1YZ', 'CF10 1EP', 'NE1 7RU', 'NG1 5FS', 'S1 2HE'] },
+  DE: { host: 'www.amazon.de', zips: ['10115', '20095', '80331', '50667', '60311', '70173', '40213', '04109', '44135', '45127', '28195', '01067', '30159', '90402'] },
+  FR: { host: 'www.amazon.fr', zips: ['75001', '13001', '69001', '31000', '06000', '44000', '67000', '34000', '33000', '59000'] },
+  IT: { host: 'www.amazon.it', zips: ['00118', '20121', '80121', '10121', '16121', '40121', '50122', '70121', '30121', '37121'] },
+  ES: { host: 'www.amazon.es', zips: ['28001', '08001', '46001', '41001', '50001', '29001', '30001', '48001', '47001', '15001'] },
+};
+const amazonQuery = (title) => String(title || '').replace(BRAND_WORDS, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
 // ---------- 执行一次研究 ----------
 const Q_RUN = db.prepare('SELECT * FROM kw_runs WHERE id = ?');
 const Q_STEP = db.prepare('UPDATE kw_runs SET step = ?, credits_used = ? WHERE id = ?');
@@ -206,7 +239,10 @@ const Q_ADD = db.prepare('INSERT OR REPLACE INTO kw_candidates (run_id, keyword,
 const Q_DONE = db.prepare(`UPDATE kw_runs SET status = 'done', step = NULL, credits_used = ?, total = ?, blue = ?, params = ?, error = NULL, finished_at = ?
   WHERE id = ?`);
 const lc = (k) => String(k || '').toLowerCase().trim();
+// 去重、大写、只留 10 位的 ASIN，顺序不变
+const asinList = (list) => [...new Set((Array.isArray(list) ? list : []).map(a => String(a || '').trim().toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a)))];
 
+const SPARSE = 15;   // 少于这么多个词 = 西柚这段时间数据太少
 async function research(runId) {
   const run = Q_RUN.get(runId);
   const params = parse(run.params, {});
@@ -220,59 +256,103 @@ async function research(runId) {
   const step = (name) => { cur = name; Q_STEP.run(name, credits, runId); };
   const add = (r) => { credits += r.credits || 0; Q_STEP.run(cur, credits, runId); return r; };
 
-  const seeds = (params.seeds?.length ? params.seeds : suggestSeeds(p.title, p.site)).map(lc).filter(Boolean).slice(0, 3);
-  if (!seeds.length) throw new Error('标题里取不出种子词，请手动填一个');
-
-  // 1. 参考 ASIN：手动填的 + 我们订单里的 + 标题含种子词的畅销品（没结果不扣额度，换少一个词再找）
+  // 1. 参考 ASIN：面板上「去亚马逊搜」用完整标题、随机邮编搜到的前 30 个自然结果（按页面顺序）+ 我们订单里的；
+  //    没给就退回到西柚商品库按标题里的词找（没结果不扣额度）
   step('asins');
   const own = ownAsins(run.country, p.variants.map(v => v.sku));
-  let products = { list: [] };
-  const w = words(seeds[0]);
-  const tries = [...new Set([w.slice(-3), w.slice(-2)].filter(x => x.length).map(x => x.join(' ')))];
-  for (const t of tries) {
-    products = add(await xydc.searchProducts(p.site, { include: t.split(' '), pageSize: 10 }, opts));
-    if (products.list.length) break;
-  }
-  const refs = [...new Set([...(params.asins || []), ...own, ...products.list.map(x => x.asin)]
-    .map(a => String(a || '').trim().toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a)))].slice(0, 20);
-  const brands = [...new Set([...products.list.map(x => lc(x.brand)), ...s.blocklist, 'vidaxl', 'b2bsxlj', 'homeroots'])]
-    .filter(b => b.length >= 3 && !seeds.some(sd => hasPhrase(sd, b)));
-
-  // 2. 销量最高的 3 个竞品靠哪些词拿流量
-  step('competitors');
-  const comp = new Map();
-  for (const x of products.list.slice().sort((a, b) => (b.sales || 0) - (a.sales || 0)).slice(0, 3)) {
-    const r = add(await xydc.asinKeywords(p.site, x.asin, { pageSize: 200 }, opts));
-    for (const k of r.list) {
-      const key = lc(k.keyword);
-      if (!key) continue;
-      const e = comp.get(key) || { traffic: 0, refs: 0, zh: k.zh };
-      e.traffic += k.traffic || 0;
-      e.refs += 1;
-      comp.set(key, e);
+  const picked = asinList(params.asins).slice(0, 30);
+  let searched = picked;
+  let brandNames = [];
+  if (!picked.length) {
+    const w = words(suggestSeeds(p.title, p.site)[0] || '');
+    for (const t of [...new Set([w.slice(-3), w.slice(-2)].filter(x => x.length).map(x => x.join(' ')))]) {
+      const r = add(await xydc.searchProducts(p.site, { include: t.split(' '), pageSize: 10 }, opts));
+      if (!r.list.length) continue;
+      searched = r.list.slice().sort((a, b) => (b.sales || 0) - (a.sales || 0)).map(x => x.asin);
+      brandNames = r.list.map(x => x.brand);
+      break;
     }
   }
-  // 没手动填种子词时，再补一个竞品流量词：和第一个种子词共同的词最多的，一样多就取流量大的
-  if (!params.seeds?.length && seeds.length < 2) {
-    const sw = new Set(w);
-    const overlap = (k) => words(k).filter(x => sw.has(x)).length;
-    const extra = [...comp.entries()]
-      .filter(([k]) => k !== seeds[0] && overlap(k) > 0 && !brands.some(b => hasPhrase(k, b)))
-      .sort((a, b) => overlap(b[0]) - overlap(a[0]) || b[1].traffic - a[1].traffic)[0];
-    if (extra) seeds.push(extra[0]);
+  const refs = asinList([...own, ...searched]).slice(0, 20); // 西柚相关度最多用 20 个参考 ASIN
+  // 参考商品的品牌（带品牌的词不推荐）：亚马逊搜来的 ASIN 查一次基础信息（每个 2 额度）
+  if (picked.length) brandNames = add(await xydc.asinInfo(p.site, refs, opts)).list.map(x => x.brand);
+  const brandList = (seedList) => [...new Set([...brandNames.map(lc), ...s.blocklist, 'vidaxl', 'b2bsxlj', 'homeroots'])]
+    .filter(b => b.length >= 3 && !seedList.some(sd => hasPhrase(sd, b)));
+
+  // 2. 竞品流量词：搜索结果排在最前的 3 个（和我们的产品最像）近 7 天靠哪些词拿流量；
+  //    西柚在这个站点近 7 天没什么数据（欧洲站的小众产品常见）→ 改看前 5 个近 12 个月的，后面以词找词也按 12 个月
+  step('competitors');
+  const compOf = async (asins, months) => {
+    const map = new Map();
+    for (const asin of asins) {
+      const r = add(await xydc.asinKeywords(p.site, asin, { pageSize: 200, months }, opts));
+      for (const k of r.list) {
+        const key = lc(k.keyword);
+        if (!key) continue;
+        const e = map.get(key) || { traffic: 0, refs: 0, zh: k.zh };
+        e.traffic += k.traffic || 0;
+        e.refs += 1;
+        map.set(key, e);
+      }
+    }
+    return map;
+  };
+  let months = 0;
+  let comp = await compOf(searched.slice(0, 3), 0);
+  if (comp.size < SPARSE && searched.length) {
+    months = 12;
+    comp = await compOf(searched.slice(0, 5), months);
   }
 
-  // 3. 以词找词（有 2 个以上参考 ASIN 才有相关度）
+  // 种子词：手填的；没填就用竞品流量词里的 2 个（几个竞品都有的优先，再看和标题有几个共同词、流量，不超过 4 个词、
+  // 不重复、非英文站不要配件词），都没有再从标题里推
+  const english = p.site === 'US' || p.site === 'UK';
+  const titleStems = stemsOf(p.title);
+  const accessoryProduct = !!accessoryOf(p.title);
+  let seeds = (params.seeds || []).map(lc).filter(Boolean).slice(0, 3);
+  let seedFrom = seeds.length ? 'manual' : null;
+  if (!seeds.length) {
+    const noBrand = brandList([]);
+    const common = (k) => Math.min(2, stemHits(k, titleStems));
+    const ranked = [...comp.entries()]
+      .filter(([k]) => words(k).length <= 4 && !noBrand.some(b => hasPhrase(k, b)) && !/\bb0[a-z0-9]{8}\b/i.test(k)
+        && (english || accessoryProduct || !accessoryOf(k)))
+      .sort((a, b) => (b[1].refs >= 2) - (a[1].refs >= 2) || common(b[0]) - common(a[0]) || b[1].traffic - a[1].traffic);
+    for (const [k] of ranked) {
+      const key = words(k).sort().join(' ');
+      if (!seeds.some(sd => words(sd).sort().join(' ') === key)) seeds.push(k);
+      if (seeds.length >= (months ? 4 : 2)) break;   // 近 12 个月模式不带参考 ASIN，以词找词便宜，多查两个
+    }
+    if (seeds.length) seedFrom = 'competitors';
+  }
+  if (!seeds.length) {
+    seeds = suggestSeeds(p.title, p.site).map(lc);
+    seedFrom = 'title';
+  }
+  if (!seeds.length) throw new Error('没有种子词：请先「去亚马逊搜」取参考 ASIN，或手动填一个种子词');
+  const brands = brandList(seeds);
+
+  // 3. 以词找词（有 2 个以上参考 ASIN 才有相关度）；近 7 天词太少的种子词改查近 12 个月。
+  //    参考 ASIN 近 7 天都没流量词时西柚算不出相关度，这时不带参考 ASIN（省 4/5 额度）
   step('related');
   const cands = new Map();
+  let monthly = months > 0;
   for (const seed of seeds) {
-    const r = add(await xydc.relatedKeywords(p.site, seed, { referenceAsins: refs, pageSize: 200 }, opts));
+    let r = add(await xydc.relatedKeywords(p.site, seed, { referenceAsins: months ? [] : refs, pageSize: 200, months }, opts));
+    if (!months && r.list.length < SPARSE) {
+      const more = add(await xydc.relatedKeywords(p.site, seed, { referenceAsins: refs, pageSize: 200, months: 12 }, opts));
+      if (more.list.length > r.list.length) { r = more; monthly = true; }
+    }
     for (const k of r.list) {
       const key = lc(k.keyword);
       const prev = cands.get(key);
       if (key && (!prev || (k.relevance ?? -1) > (prev.relevance ?? -1))) cands.set(key, { ...k, keyword: key, origin: 'related', seed });
     }
   }
+  // 参考 ASIN 在西柚没什么流量数据时相关度全是 0 / 个位数，没有参考价值 → 不用它，按词判断
+  const rels = [...cands.values()].map(c => c.relevance).filter(x => x != null);
+  const relevanceBy = rels.length && Math.max(...rels) >= 40 ? 'xydc' : 'words';
+  if (relevanceBy === 'words') for (const c of cands.values()) { c.xydc_relevance = c.relevance; c.relevance = null; }
   for (const [key, e] of comp) {
     const c = cands.get(key);
     if (c) Object.assign(c, { competitor_refs: e.refs, competitor_traffic: e.traffic });
@@ -293,10 +373,10 @@ async function research(runId) {
   const attrValues = [...new Set(p.variants.flatMap(v => v.values.flatMap(x => lc(x).split(/\s*\/\s*/))).filter(Boolean))];
   const seedWords = [...new Set(seeds.flatMap(words))];
   const ctx = {
-    seeds, seedWords, brands, attrValues, medianCvr: median(list.map(c => c.cvr)),
-    english: p.site === 'US' || p.site === 'UK',
+    seeds, seedWords, brands, attrValues, medianCvr: median(list.map(c => c.cvr)), english, titleStems,
     attrWords: new Set(attrValues.flatMap(words)),
     typeWords: new Set([...words(p.title), ...seedWords].map(sing)),
+    refSet: new Set([...own, ...searched]), accessory: accessoryProduct,
   };
   const scoreAll = () => {
     for (const c of list) {
@@ -343,7 +423,9 @@ async function research(runId) {
       }));
     }
     Q_DONE.run(credits, list.length, list.filter(c => c.tier === 'blue').length,
-      JSON.stringify({ ...params, seeds, refs, own, brands, site: p.site, title: p.title }), now, runId);
+      JSON.stringify({ ...params, seeds, seed_from: seedFrom, refs, own, brands, ref_source: picked.length ? 'amazon' : 'xydc',
+        period: monthly ? 'months12' : 'last7days', relevance_by: relevanceBy, site: p.site, title: p.title }),
+      now, runId);
   }).immediate();
   return { credits, total: list.length };
 }
@@ -389,6 +471,6 @@ function weekStart(now = Date.now()) {
 const weekUsed = () => db.prepare('SELECT IFNULL(SUM(credits), 0) AS c FROM xydc_calls WHERE at >= ?').get(weekStart()).c;
 
 module.exports = {
-  settings, productInfo, suggestSeeds, ownAsins, estimate, research, enqueue, resume, weekStart, weekUsed,
+  settings, productInfo, suggestSeeds, ownAsins, estimate, research, enqueue, resume, weekStart, weekUsed, AMAZON, amazonQuery,
   score, classify, variantHits, growthOf, words,
 };

@@ -45,8 +45,10 @@ router.get('/product', canKw, (req, res) => {
   res.json({
     configured: xydc.hasToken(), site: p.site,
     product: { code: p.code, title: p.title, key: p.key, variants: p.variants.length },
-    suggestion: { seeds: kr.suggestSeeds(p.title, p.site), own_asins: kr.ownAsins(p.country, p.variants.map(v => v.sku)) },
-    estimate: kr.estimate(2), week: { used: kr.weekUsed(), budget: s.budget },
+    suggestion: { own_asins: kr.ownAsins(p.country, p.variants.map(v => v.sku)) },
+    // 「去亚马逊搜」：用完整标题搜，每次从 zips 里随机挑一个配送邮编（书签在亚马逊页面上改配送地址后取前 30 个自然结果）
+    amazon: p.site && kr.AMAZON[p.site] ? { ...kr.AMAZON[p.site], query: kr.amazonQuery(p.title) } : null,
+    estimate: kr.estimate(2), estimate_without_asins: kr.estimate(2, false), week: { used: kr.weekUsed(), budget: s.budget },
     run: runView(run),
     result: done ? {
       run_id: done.id, finished_at: done.finished_at, credits_used: done.credits_used, params: parse(done.params),
@@ -65,8 +67,8 @@ router.post('/run', canKw, audit, (req, res) => {
   const last = Q_LAST_RUN.get(p.source, p.country, p.key);
   if (last && ['queued', 'running'].includes(last.status)) return res.status(409).json({ error: '这个产品正在研究中，请等它跑完' });
   const seeds = cleanList(req.body?.seeds, 3, 80).map(x => x.toLowerCase());
-  const asins = cleanList(req.body?.asins, 20, 10).map(a => a.toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
-  const est = kr.estimate(Math.max(seeds.length, 2));
+  const asins = cleanList(req.body?.asins, 30, 10).map(a => a.toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
+  const est = kr.estimate(Math.max(seeds.length, 2), asins.length > 0);
   const { budget } = kr.settings();
   const used = kr.weekUsed();
   if (used + est > budget) {

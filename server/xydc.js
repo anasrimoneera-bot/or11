@@ -151,7 +151,7 @@ function fromRelated(k) {
     cvr: num(i.adjustedClickConversionRate), cpc: num(i.cpc?.value),
     difficulty: num(i.competitiveDifficulty?.value), difficulty_tier: DIFFICULTY[key(i.competitiveDifficulty?.tier)] || null,
     rotation: num(i.organicRotationRate?.value), rotation_tier: ROTATION[key(i.organicRotationRate?.tier)] || null,
-    tags: Array.isArray(i.tags) ? i.tags : [],
+    tags: Array.isArray(i.tags) ? i.tags : [], top_asins: top.map(a => a.asin).filter(Boolean),
   };
 }
 function fromInfo(k) {
@@ -163,6 +163,7 @@ function fromInfo(k) {
     cvr: num(k.clickConversionRate), cpc: num(k.costPerClick?.value),
     difficulty: num(k.competitiveDifficulty), difficulty_tier: DIFFICULTY[key(k.competitiveDifficultyTier)] || null,
     rotation: num(k.organicRotation), rotation_tier: ROTATION[key(k.organicRotationTier)] || null,
+    top_asins: (Array.isArray(aba.topAsins) ? aba.topAsins : []).map(a => a.asin).filter(Boolean),
   };
 }
 // ---------- 工具（每个返回 credits = 本次花掉的额度）----------
@@ -191,10 +192,21 @@ async function searchProducts(site, { include, priceMin = null, priceMax = null,
   };
 }
 
-// 以词找词：参考 ASIN（2–20 个）给了才有相关度
-async function relatedKeywords(site, seed, { referenceAsins = [], pageSize = 200 } = {}, opts) {
+// 最近 months 个完整的自然月（不含本月）：[第一天, 最后一天]
+function monthSpan(months) {
+  const n = new Date();
+  const day = (d) => d.toISOString().slice(0, 10);
+  return [day(new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() - months, 1))), day(new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), 0)))];
+}
+
+// 以词找词：参考 ASIN（2–20 个）给了才有相关度；months > 0 按最近几个自然月查（近 7 天数据少的站点 / 冷门词）
+async function relatedKeywords(site, seed, { referenceAsins = [], pageSize = 200, months = 0 } = {}, opts) {
   const args = { country: site, keyword: seed, pageSize };
   if (referenceAsins.length >= 2) args.reference_asins = referenceAsins.slice(0, 20);
+  if (months > 0) {
+    const [startDate, endDate] = monthSpan(months);
+    args.cycleFilter = { cycle: 'monthly', startDate, endDate };
+  }
   const { data, credits } = await callTool('find_related_keywords', args, opts);
   return { credits, total: num(data.total), week: data.dateRange || null, list: (data.list || []).map(fromRelated) };
 }
@@ -211,9 +223,12 @@ async function keywordInfo(site, keywords, opts) {
   return { credits, list };
 }
 
-// 一个 ASIN 近 7 天带来流量的关键词（默认按总流量降序）
-async function asinKeywords(site, asin, { pageSize = 200 } = {}, opts) {
-  const { data, credits } = await callTool('get_asin_keywords', { country: site, asin, page_size: pageSize }, opts);
+// 一个 ASIN 带来流量的关键词（默认按总流量降序）：近 7 天；months > 0 改查最近几个自然月（近 7 天没数据时）
+async function asinKeywords(site, asin, { pageSize = 200, months = 0 } = {}, opts) {
+  const [start, end] = monthSpan(months);
+  const { data, credits } = months > 0
+    ? await callTool('get_asin_keywords_monthly', { country: site, asin, page_size: pageSize, start_month: start.slice(0, 7), end_month: end.slice(0, 7) }, opts)
+    : await callTool('get_asin_keywords', { country: site, asin, page_size: pageSize }, opts);
   return {
     credits, total: num(data.total),
     list: (data.list || []).map(k => ({ keyword: k.searchTerm, zh: k.searchTermZh || null, traffic: num(k.trafficSummary?.traffic?.total) })),
@@ -251,12 +266,18 @@ async function keywordAsins(site, keyword, { pageSize = 20 } = {}, opts) {
   };
 }
 
+// 商品基础信息（一次最多 100 个，每个 2 额度）：这里用它拿参考 ASIN 的品牌
+async function asinInfo(site, asins, opts) {
+  const { data, credits } = await callTool('get_asin_info', { country: site, asins: asins.slice(0, 100) }, opts);
+  return { credits, list: (data.entities || []).map(e => ({ asin: e.asin, brand: e.brand || null, title: e.title || null })) };
+}
+
 function setToken(token) {
   setSetting('xydc_mcp_token', token);
   initialized = false;
 }
 
 module.exports = {
-  SITES, config, hasToken, setToken, callTool, quota, searchProducts, relatedKeywords, keywordInfo, asinKeywords, abaTrends, keywordAsins,
+  SITES, config, hasToken, setToken, callTool, quota, searchProducts, relatedKeywords, keywordInfo, asinKeywords, abaTrends, keywordAsins, asinInfo,
   XydcError, fromRelated, fromInfo,
 };
