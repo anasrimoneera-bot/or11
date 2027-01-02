@@ -59,7 +59,11 @@ router.get('/product', canKw, (req, res) => {
     suggestion: { own_asins: kr.ownAsins(p.country, p.variants.map(v => v.sku)) },
     // 「去亚马逊搜」：用完整标题搜，每次从 zips 里随机挑一个配送邮编（书签在亚马逊页面上改配送地址后取前 30 个自然结果，
     // 再取 prefixes 这几个产品主词的搜索框联想词）
-    amazon: p.site && kr.AMAZON[p.site] ? { ...kr.AMAZON[p.site], query: kr.amazonQuery(p.title), prefixes: kr.suggestPrefixes(p.title, p.site) } : null,
+    amazon: p.site && kr.AMAZON[p.site] ? (() => {
+      // 搜索词 = 产品核心词（没有就用完整标题）；场景词在同一个亚马逊页面上接着搜，取到的 ASIN 轮流补到 30 个
+      const s = kr.amazonSearches(p.title, p.site);
+      return { ...kr.AMAZON[p.site], query: s.core || kr.amazonQuery(p.title), scenes: s.core ? s.scenes : [], prefixes: kr.suggestPrefixes(p.title, p.site) };
+    })() : null,
     estimate: kr.estimate(2, true, 100), estimate_without_asins: kr.estimate(2, false), week: { used: kr.weekUsed(), budget: s.budget },
     run: runView(run),
     result: done ? {

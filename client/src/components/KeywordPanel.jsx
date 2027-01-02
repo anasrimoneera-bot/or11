@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api';
 import { copyText } from './CopyButton.jsx';
 import { BOOKMARKLET } from './amazonBookmarklet.js';
+import { downloadHelperExtension } from './amazonHelperExtension.js';
 
 // 蓝海关键词（西柚洞察）：只有 BOSS 和有「关键词研究」权限的管理员看得到（西柚数据只能公司内部用，分销商没有入口）。
 // 研究按产品父子组保存，同一组的子体共用；关键词提到某几款才有的尺寸 / 颜色时，只算那几款的词
@@ -84,6 +85,15 @@ export default function KeywordPanel({ source, country, code }) {
   const countWin = useRef(null);
   const countingAt = useRef(0);             // 点「查亚马逊结果数」的时间
   const [counting, setCounting] = useState(null); // { waiting: n } / { saving: n } / { done, missing } / { error }
+  // 装了 Chrome 扩展「B2BSXLJ 亚马逊助手」：亚马逊在后台标签页自动跑，不用点书签（扩展在页面上留了版本号，也会回应 ping）
+  const [ext, setExt] = useState(() => document.documentElement.dataset.b2bsxljHelper || null);
+  // 一键研究：asins（亚马逊取 ASIN + 联想词）→ research（西柚研究）→ counts（亚马逊数结果）→ done / error
+  const [auto, setAuto] = useState(null);
+  const autoRef = useRef(null);
+  const setAutoStage = (next) => { autoRef.current = next; setAuto(next); };
+  const startRunRef = useRef(null);
+  const openCountRef = useRef(null);
+  const [, setTick] = useState(0);
   const cur = useRef('');
   cur.current = `${source}|${country}|${code}`;
   const load = () => {
@@ -94,6 +104,7 @@ export default function KeywordPanel({ source, country, code }) {
   };
   useEffect(() => {
     setInfo(null); setErr(''); setTab('relevant'); setShown(50); setSeeds(''); setAsins(''); setFound([]); setSuggest([]); setAmz(null); setCounting(null);
+    setAutoStage(null);
     openedAt.current = 0;
     amazonWin.current = null;
     countingAt.current = 0;
@@ -123,10 +134,19 @@ export default function KeywordPanel({ source, country, code }) {
       // 一个 ASIN 都没取到就不动原来的参考 ASIN（不然框被清空，研究就只能退回西柚商品库）
       if (!list.length) { setAmz(a => ({ ...(a || {}), waiting: false, empty: true })); return true; }
       setFound(list);
-      setAsins(list.map(x => x.asin).join(', '));
+      const asinText = list.map(x => x.asin).join(', ');
+      setAsins(asinText);
       // 旧版书签不取联想词（没有 suggest 字段）：提示重新拖一次
-      setSuggest((Array.isArray(d.suggest) ? d.suggest : []).map(x => String(x || '').toLowerCase().trim().slice(0, 80)).filter(Boolean).slice(0, 300));
-      setAmz({ zip: String(d.zip || '').slice(0, 12), location: String(d.location || '').slice(0, 80), oldBookmark: !Array.isArray(d.suggest) });
+      const sug = (Array.isArray(d.suggest) ? d.suggest : []).map(x => String(x || '').toLowerCase().trim().slice(0, 80)).filter(Boolean).slice(0, 300);
+      setSuggest(sug);
+      const searches = (Array.isArray(d.searches) ? d.searches : []).slice(0, 4)
+        .map(s => ({ query: String(s?.query || '').slice(0, 120), results: Number.isInteger(s?.results) && s.results >= 0 ? s.results : null })).filter(s => s.query);
+      setAmz({ zip: String(d.zip || '').slice(0, 12), location: String(d.location || '').slice(0, 80), oldBookmark: !Array.isArray(d.suggest), searches });
+      // 核心词、场景词自己的搜索结果数也存下来
+      if (searches.some(s => s.results != null)) {
+        api.put('/keywords/amazon-counts', { source, country, code, counts: searches.map(s => ({ keyword: s.query, results: s.results })) }).catch(() => {});
+      }
+      if (autoRef.current?.stage === 'asins') startRunRef.current?.({ asins: asinText, suggest: sug, isAuto: true });
       return true;
     };
     // 书签数回来的各关键词亚马逊搜索结果数：存到服务器（按站点 + 关键词，所有产品共用），再刷新面板
@@ -139,11 +159,24 @@ export default function KeywordPanel({ source, country, code }) {
       setCounting({ saving: counts.length });
       api.put('/keywords/amazon-counts', { source, country, code, counts })
         .then(() => load())
-        .then(() => setCounting({ done: counts.length, missing: counts.filter(c => c.results == null).length }))
+        .then(() => {
+          setCounting({ done: counts.length, missing: counts.filter(c => c.results == null).length, blocked: !!d.blocked });
+          if (autoRef.current?.stage === 'counts') setAutoStage({ stage: 'done', blocked: !!d.blocked });
+        })
         .catch(e => setCounting({ error: e.response?.data?.error || '保存失败' }));
       return true;
     };
     const onMsg = (e) => {
+      // 扩展转回来的（亚马逊后台标签页跑完；或者亚马逊给了验证码 / 错误页）
+      if (e.source === window && e.data?.source === 'b2bsxlj-ext') {
+        if (e.data.type === 'result') { if (e.data.msg?.type === 'b2bsxlj-counts') applyCounts(e.data.msg); else apply(e.data.msg); }
+        if (e.data.type === 'status') {
+          const problem = e.data.status?.state === 'captcha' ? 'captcha' : 'error';
+          if (autoRef.current && ['asins', 'counts'].includes(autoRef.current.stage)) setAutoStage({ ...autoRef.current, problem, job: e.data.job });
+          else setAmz(a => ({ ...(a || {}), problem, job: e.data.job }));
+        }
+        return;
+      }
       if (e.origin !== `https://${host}`) return;
       if (e.data?.type === 'b2bsxlj-counts') { if (!countWin.current || e.source === countWin.current) applyCounts(e.data); return; }
       if (!amazonWin.current || e.source === amazonWin.current) apply(e.data);
@@ -166,6 +199,25 @@ export default function KeywordPanel({ source, country, code }) {
     };
     // eslint-disable-next-line
   }, [host, query, source, country, code]);
+  useEffect(() => {
+    const onReady = (e) => { if (e.source === window && e.data?.source === 'b2bsxlj-ext' && e.data.type === 'ready') setExt(e.data.version || '1'); };
+    window.addEventListener('message', onReady);
+    window.postMessage({ source: 'b2bsxlj-page', type: 'ping' }, window.location.origin);
+    return () => window.removeEventListener('message', onReady);
+  }, []);
+  // 一键研究：研究跑完接着数亚马逊结果数；等亚马逊那边时每 5 秒刷新一次（超过 1 分钟提示去看看那个标签页）
+  useEffect(() => {
+    const a = autoRef.current;
+    if (a?.stage !== 'research' || !info?.run || info.run.id !== a.runId) return;
+    if (info.run.status === 'failed') setAutoStage({ stage: 'error', error: info.run.error || '研究失败' });
+    else if (info.run.status === 'done') openCountRef.current?.();
+    // eslint-disable-next-line
+  }, [info]);
+  useEffect(() => {
+    if (!['asins', 'counts'].includes(auto?.stage)) return undefined;
+    const t = setInterval(() => setTick(x => x + 1), 5000);
+    return () => clearInterval(t);
+  }, [auto]);
   // 研究中每 3 秒刷新一次
   const running = ['queued', 'running'].includes(info?.run?.status);
   useEffect(() => {
@@ -203,25 +255,31 @@ export default function KeywordPanel({ source, country, code }) {
   const lastAsins = info.result?.params?.asins?.length || 0;
   const est = asinCount || lastAsins ? info.estimate : info.estimate_without_asins;
   // 用产品页上的完整标题去亚马逊搜，每次随机挑一个这个国家的配送邮编；在打开的页面上点书签取前 30 个
+  // 装了扩展：让扩展在后台标签页打开（自动跑助手）；没装：新标签页打开，在那个页面上点书签
+  const viaExt = (url, job) => window.postMessage({ source: 'b2bsxlj-page', type: 'open', url, job }, window.location.origin);
   const openAmazon = () => {
     const a = info.amazon;
     const zip = a.zips[Math.floor(Math.random() * a.zips.length)];
     const url = `https://${a.host}/s?k=${encodeURIComponent(a.query)}&b2bzip=${encodeURIComponent(zip)}&b2bo=${encodeURIComponent(window.location.origin)}`
-      + `&b2bkw=${encodeURIComponent((a.prefixes || []).join('|'))}`;
+      + `&b2bkw=${encodeURIComponent((a.prefixes || []).join('|'))}${a.scenes?.length ? `&b2bq=${encodeURIComponent(a.scenes.join('|'))}` : ''}`
+      + (ext ? '&b2bauto=1' : '');
     openedAt.current = Date.now();
-    amazonWin.current = window.open(url, '_blank');
-    setAmz({ zip, waiting: true });
+    if (ext) { amazonWin.current = null; viaExt(url, 'asins'); } else amazonWin.current = window.open(url, '_blank');
+    setAmz({ zip, waiting: true, viaExt: !!ext });
   };
   // 数亚马逊搜索结果数：相关词按搜索量排，还没数过或数过超过 7 天的前 50 个；在打开的亚马逊页面上点书签，逐个搜、读结果数
   const toCount = cands.filter(c => c.relevant && (!c.amazon_checked_at || Date.now() - new Date(c.amazon_checked_at).getTime() > 7 * 86400000))
     .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1)).slice(0, 50).map(c => c.keyword);
   const openCount = () => {
+    if (!toCount.length) { if (autoRef.current?.stage === 'research') setAutoStage({ stage: 'done' }); return; }
     const url = `https://${info.amazon.host}/s?k=${encodeURIComponent(toCount[0])}&b2bkws=${encodeURIComponent(toCount.join('|'))}`
-      + `&b2bo=${encodeURIComponent(window.location.origin)}`;
+      + `&b2bo=${encodeURIComponent(window.location.origin)}${ext ? '&b2bauto=1' : ''}`;
     countingAt.current = Date.now();
-    countWin.current = window.open(url, '_blank');
-    setCounting({ waiting: toCount.length });
+    if (ext) { countWin.current = null; viaExt(url, 'counts'); } else countWin.current = window.open(url, '_blank');
+    setCounting({ waiting: toCount.length, viaExt: !!ext });
+    if (autoRef.current?.stage === 'research') setAutoStage({ stage: 'counts', at: Date.now(), n: toCount.length });
   };
+  openCountRef.current = openCount;
   const amazonUrl = (k) => (info.amazon ? `https://${info.amazon.host}/s?k=${encodeURIComponent(k)}` : null);
   const removeFound = (asin) => {
     const next = found.filter(x => x.asin !== asin);
@@ -229,24 +287,44 @@ export default function KeywordPanel({ source, country, code }) {
     setAsins(asins.split(/[,，\s]+/).filter(a => a && a.toUpperCase() !== asin).join(', '));
   };
 
-  const run = async () => {
-    const left = info.week.budget - info.week.used;
-    const noAsins = asinCount || lastAsins ? '' : '\n\n还没有参考 ASIN：会改用西柚商品库按标题里的词找，常常找不到。建议先「去亚马逊搜」。';
-    const using = `\n\n这次用：参考 ASIN ${asinCount || `${lastAsins}（沿用上次研究的）`} 个、亚马逊搜索框联想词 ${suggest.length} 个`
-      + `${suggest.length ? '' : '（没有：点「去亚马逊搜」后在亚马逊页面点新版书签会一起取）'}。`;
-    if (!window.confirm(`用西柚洞察研究这个产品的关键词，大约花 ${est} 额度（本周预算还剩 ${left}）。确定吗？${using}${noAsins}`)) return;
+  const left = info.week.budget - info.week.used;
+  // isAuto：一键研究里亚马逊结果一回来就开始（一键研究开始时已经确认过额度）；a / sg 是刚取回来的，state 还没更新
+  const startRun = async ({ asins: a = asins, suggest: sg = suggest, isAuto = false } = {}) => {
+    if (!isAuto) {
+      const noAsins = asinCount || lastAsins ? '' : '\n\n还没有参考 ASIN：会改用西柚商品库按标题里的词找，常常找不到。建议先「去亚马逊搜」。';
+      const using = `\n\n这次用：参考 ASIN ${asinCount || `${lastAsins}（沿用上次研究的）`} 个、亚马逊搜索框联想词 ${sg.length} 个`
+        + `${sg.length ? '' : '（没有：点「去亚马逊搜」后在亚马逊页面点新版书签会一起取）'}。`;
+      if (!window.confirm(`用西柚洞察研究这个产品的关键词，大约花 ${est} 额度（本周预算还剩 ${left}）。确定吗？${using}${noAsins}`)) return;
+    }
     setBusy(true);
     setErr('');
     try {
-      await api.post('/keywords/run', { source, country, code, seeds: seeds.split(/[,，\n]/).map(s => s.trim()).filter(Boolean), asins, suggest });
+      const { data } = await api.post('/keywords/run', { source, country, code, seeds: seeds.split(/[,，\n]/).map(s => s.trim()).filter(Boolean), asins: a, suggest: sg });
+      if (isAuto) setAutoStage({ stage: 'research', runId: data.run?.id });
       setTab('relevant');
       await load();
     } catch (e) {
-      setErr(e.response?.data?.error || '开始研究失败');
+      const msg = e.response?.data?.error || '开始研究失败';
+      setErr(msg);
+      if (isAuto) setAutoStage({ stage: 'error', error: msg });
     } finally {
       setBusy(false);
     }
   };
+  startRunRef.current = startRun;
+  const run = () => startRun();
+  // 一键研究（要装扩展）：亚马逊后台搜核心词 + 场景词 → 前 30 个 ASIN、联想词 → 西柚研究 → 数每个相关词的搜索结果数，中间不用再点
+  const oneClick = () => {
+    const a = info.amazon;
+    const plan = `亚马逊搜「${a.query}」${a.scenes?.length ? `和场景词「${a.scenes.join('」「')}」` : ''}`;
+    if (!window.confirm(`一键研究：自动在${plan}，取前 30 个 ASIN 和搜索框联想词，用西柚研究（大约 ${info.estimate} 额度，本周预算还剩 ${left}），`
+      + '最后数每个相关词的亚马逊搜索结果数。亚马逊在后台标签页里跑，完了自动关掉。确定吗？')) return;
+    setErr('');
+    setAutoStage({ stage: 'asins', at: Date.now() });
+    openAmazon();
+  };
+  const showAmazonTab = (job) => window.postMessage({ source: 'b2bsxlj-page', type: 'show', job }, window.location.origin);
+  const stalled = ['asins', 'counts'].includes(auto?.stage) && Date.now() - auto.at > 60000;
   const setLib = async (keyword, status, isManual = false) => {
     try {
       const { data } = await api.put('/keywords/library', { source, country, code, keyword, status, manual: isManual });
@@ -296,12 +374,52 @@ export default function KeywordPanel({ source, country, code }) {
       {info.site && !info.configured && <div className="text-sm text-gray-500">还没配置西柚洞察 MCP Token（系统设置 → 西柚洞察）</div>}
       {info.site && info.configured && (
         <div className="bg-gray-50 rounded-lg p-3 space-y-2 text-sm">
+          {info.amazon && (
+            <div className="rounded-lg border border-brand/30 bg-white p-2.5 space-y-1.5">
+              <div className="text-xs text-gray-600">
+                亚马逊搜索词（自动定的）：核心词「<b>{info.amazon.query}</b>」
+                {info.amazon.scenes?.length ? <> · 使用场景「{info.amazon.scenes.join('」「')}」</> : ' · 标题里没写用在哪，只搜核心词'}
+              </div>
+              {ext ? (
+                <div className="flex items-center gap-3 flex-wrap">
+                  <button type="button" className="btn btn-primary text-sm" disabled={busy || running || ['asins', 'research', 'counts'].includes(auto?.stage)} onClick={oneClick}>
+                    🚀 一键研究（大约 {info.estimate} 额度）
+                  </button>
+                  <span className="text-xs text-gray-500">已装扩展：亚马逊在后台标签页自动搜、取前 30 个 ASIN、联想词，研究完自动数每个词的搜索结果数</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 flex-wrap text-xs">
+                  <button type="button" className="btn btn-secondary text-xs py-1 px-2" onClick={() => downloadHelperExtension()}>🧩 下载 Chrome 扩展「B2BSXLJ 亚马逊助手」</button>
+                  <span className="text-gray-500">装一次（解压 → chrome://extensions 打开开发者模式 → 加载已解压的扩展程序 → 刷新这一页），以后点「一键研究」全自动，不用点书签、不用手动数结果</span>
+                </div>
+              )}
+              {auto && (
+                <div className={`text-xs ${auto.stage === 'error' ? 'text-red-600' : auto.stage === 'done' ? 'text-green-700' : 'text-brand'}`}>
+                  {auto.stage === 'asins' && '① 亚马逊后台标签页：改配送邮编、搜核心词和场景词、取前 30 个 ASIN 和搜索框联想词…'}
+                  {auto.stage === 'research' && `② 西柚研究中${r?.step ? `（${STEPS.find(s => s[0] === r.step)?.[1] || r.step}）` : ''}…`}
+                  {auto.stage === 'counts' && `③ 亚马逊后台标签页：数 ${auto.n} 个相关词的搜索结果数…`}
+                  {auto.stage === 'done' && `✓ 一键研究完成${auto.blocked ? '（数结果时亚马逊要验证码，没数完的可以再点「查亚马逊结果数」）' : ''}`}
+                  {auto.stage === 'error' && `一键研究停了：${auto.error}`}
+                  {auto.problem && ['asins', 'counts'].includes(auto.stage) && (
+                    <span className="text-amber-700 ml-1">
+                      {auto.problem === 'captcha' ? '亚马逊要验证码：切过去输一下，输完会自动接着跑' : '亚马逊这次返回了错误页（可能是访问太频繁）：切过去刷新一下，或者过几分钟再点一键研究'}
+                    </span>
+                  )}
+                  {(stalled || auto.problem) && ['asins', 'counts'].includes(auto.stage) && (
+                    <button type="button" className="ml-2 underline" onClick={() => showAmazonTab(auto.stage)}>
+                      {auto.problem ? '切到亚马逊标签页' : '超过 1 分钟了：切到亚马逊标签页看看（可能要输验证码）'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-gray-600">参考 ASIN（{asinCount} 个；亚马逊上用完整标题搜到的前 30 个自然结果）</span>
+              <span className="text-xs text-gray-600">参考 ASIN（{asinCount} 个；亚马逊上搜核心词 + 场景词的前 30 个自然结果）</span>
               {info.amazon && (
                 <button type="button" className="btn btn-secondary text-xs py-1 px-2" onClick={openAmazon}
-                  title={`用完整标题在 ${info.amazon.host} 搜索，随机挑一个${info.country}的配送邮编`}>🔎 去亚马逊搜</button>
+                  title={`在 ${info.amazon.host} 搜核心词和场景词，随机挑一个${info.country}的配送邮编`}>🔎 去亚马逊搜</button>
               )}
               {info.amazon && (
                 <a ref={el => { if (el) el.setAttribute('href', BOOKMARKLET); }} draggable
@@ -314,15 +432,18 @@ export default function KeywordPanel({ source, country, code }) {
             {amz?.empty && (
               <div className="text-xs text-amber-700">书签这次没取到 ASIN（亚马逊页面可能没加载完），原来的参考 ASIN 没动；刷新亚马逊页面后再点一次书签</div>
             )}
-            {amz?.waiting && !found.length && (
+            {amz?.waiting && !found.length && !auto && (
               <div className="text-xs text-brand">
-                已打开 {info.amazon.host}（配送邮编 {amz.zip}）：在那个页面上点书签「B2BSXLJ 抓 ASIN」，会自动改配送地址、取前 30 个填回这里
+                {amz.viaExt
+                  ? `扩展正在 ${info.amazon.host} 后台标签页里取（配送邮编 ${amz.zip}），取完自动填回这里`
+                  : `已打开 ${info.amazon.host}（配送邮编 ${amz.zip}）：在那个页面上点书签「B2BSXLJ 抓 ASIN」，会自动改配送地址、取前 30 个填回这里`}
               </div>
             )}
             {found.length > 0 && (
               <div className="space-y-1">
                 <div className="text-xs text-gray-500">
                   亚马逊{amz?.location ? ` · 配送到 ${amz.location}` : amz?.zip ? ` · 邮编 ${amz.zip}` : ''} · 取到 {found.length} 个（不像的可以点 × 去掉）
+                  {amz?.searches?.length > 0 && ` · 搜了：${amz.searches.map(s => `${s.query}（${s.results == null ? '?' : fmt(s.results)} 个结果）`).join('、')}`}
                 </div>
                 <div className="flex gap-1.5 overflow-x-auto pb-1">
                   {found.map((x, i) => (
@@ -390,7 +511,9 @@ export default function KeywordPanel({ source, country, code }) {
           </div>
           {counting && (
             <div className={`text-xs ${counting.error ? 'text-red-600' : 'text-brand'}`}>
-              {counting.waiting && `已打开 ${info.amazon.host}：在那个页面上点书签「B2BSXLJ 抓 ASIN」，会逐个搜这 ${counting.waiting} 个词、数结果（大约 ${Math.ceil(counting.waiting * 2.2)} 秒）；点了没反应就是书签旧了，把 📌 重新拖到书签栏`}
+              {counting.waiting && (counting.viaExt
+                ? `扩展正在 ${info.amazon.host} 后台标签页里数这 ${counting.waiting} 个词的搜索结果数（大约 ${Math.ceil(counting.waiting * 2.2)} 秒），数完自动填回`
+                : `已打开 ${info.amazon.host}：在那个页面上点书签「B2BSXLJ 抓 ASIN」，会逐个搜这 ${counting.waiting} 个词、数结果（大约 ${Math.ceil(counting.waiting * 2.2)} 秒）；点了没反应就是书签旧了，把 📌 重新拖到书签栏`)}
               {counting.saving && `正在保存 ${counting.saving} 个词的亚马逊结果数…`}
               {counting.done != null && `已更新 ${counting.done} 个词的亚马逊结果数${counting.missing ? `（${counting.missing} 个没读到）` : ''}`}
               {counting.error && `保存亚马逊结果数失败：${counting.error}`}
