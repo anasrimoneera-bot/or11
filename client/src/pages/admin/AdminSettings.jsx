@@ -15,6 +15,7 @@ export default function AdminSettings({ user }) {
       <DropxlAccountsCard />
       <HomerootsCard />
       <PatentApiCard />
+      <XydcCard />
       {user?.is_owner && <SmtpCard />}
       {user?.is_owner && <AftersalesMailCard />}
     </div>
@@ -817,6 +818,74 @@ function PatentApiCard() {
       </div>
       {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
       <div className="text-xs text-gray-500 border-t pt-3">已检测 {cfg.checks?.total || 0} 个商品（已出结果 {cfg.checks?.done || 0} 个）</div>
+    </div>
+  );
+}
+
+// 西柚洞察（蓝海关键词）：MCP Token 只写不读；每周预算、蓝海词门槛、品牌屏蔽词
+function XydcCard() {
+  const [cfg, setCfg] = useState(null);
+  const [f, setF] = useState({ token: '', budget: '', min_volume: '', min_relevance: '', brand_blocklist: '' });
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(null);
+  const fill = (d) => { setCfg(d); setF({ token: '', budget: d.budget, min_volume: d.min_volume, min_relevance: d.min_relevance, brand_blocklist: d.brand_blocklist }); };
+  useEffect(() => {
+    api.get('/keywords/admin/xydc-config').then(r => fill(r.data)).catch(e => setMsg({ ok: false, text: e.response?.data?.error || '读取配置失败' }));
+  }, []);
+  const run = async (kind, fn) => {
+    setBusy(kind); setMsg(null);
+    try { await fn(); } catch (e) { setMsg({ ok: false, text: e.response?.data?.error || '操作失败' }); } finally { setBusy(''); }
+  };
+  const save = () => run('save', async () => {
+    const { data } = await api.put('/keywords/admin/xydc-config', { ...f, token: f.token.trim() || undefined });
+    fill(data);
+    setMsg({ ok: true, text: '已保存' });
+  });
+  const test = () => run('test', async () => {
+    const { data } = await api.post('/keywords/admin/xydc-test');
+    const q = data.quota;
+    setMsg({ ok: true, text: `✓ 连接成功：${q.plan || ''} 套餐，本周还剩 ${q.weekly?.remaining ?? '?'} / ${q.weekly?.limit ?? '?'}（${q.weekly?.reset_at || ''} 重置），本月还剩 ${q.monthly?.remaining ?? '?'}` });
+  });
+  const field = (k, label, props = {}) => (
+    <label className="space-y-1">
+      <span className="text-xs text-gray-500">{label}</span>
+      <input className="field" value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} {...props} />
+    </label>
+  );
+
+  if (!cfg) return <div className="bg-white rounded-xl shadow p-5 text-sm text-gray-400">{msg ? msg.text : '加载中...'}</div>;
+  return (
+    <div className="bg-white rounded-xl shadow p-5 space-y-4">
+      <div className="border-b pb-3">
+        <div className="font-semibold">🔑 蓝海关键词（西柚洞察）</div>
+        <div className="text-xs text-gray-500 mt-1">
+          在西柚洞察控制台「MCP 凭证管理」创建 MCP Token 填到这里后，BOSS 和有「关键词研究」权限的管理员可以在 DropLJ / DropHW / DropHR
+          产品详情页研究蓝海关键词（一个产品大约 230 额度）。西柚的数据只能公司内部用，分销商看不到。
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3 text-sm">
+        {field('token', `MCP Token ${cfg.has_token ? `（已配置，尾号 ${cfg.token_tail}；留空不修改）` : '（未配置）'}`,
+          { type: 'password', autoComplete: 'new-password', placeholder: cfg.has_token ? '••••••••' : 'mcp_…' })}
+        {field('budget', `每周最多花多少额度（本周已用 ${cfg.week_used}；免费版每周上限 10,000）`, { type: 'number', min: 0 })}
+        {field('min_volume', '蓝海词至少每周多少次搜索', { type: 'number', min: 0 })}
+        {field('min_relevance', '蓝海词相关度门槛（0–100，西柚按参考商品算）', { type: 'number', min: 0, max: 100 })}
+      </div>
+      <label className="block space-y-1 text-sm">
+        <span className="text-xs text-gray-500">品牌屏蔽词（逗号分隔；带这些品牌的关键词不推荐。同类畅销品的品牌会自动屏蔽）</span>
+        <input className="field" value={f.brand_blocklist} onChange={e => setF({ ...f, brand_blocklist: e.target.value })} placeholder="例：zinus, linenspa" />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button onClick={save} disabled={!!busy} className="btn btn-primary text-sm">{busy === 'save' ? '保存中...' : '保存'}</button>
+        <button onClick={test} disabled={!!busy || !cfg.has_token} className="btn btn-secondary text-sm">{busy === 'test' ? '测试中...' : '测试连接 / 查额度'}</button>
+        {cfg.has_token && (
+          <button onClick={() => window.confirm('清除 MCP Token 后就不能研究关键词了，确定吗？') && run('clear', async () => {
+            const { data } = await api.put('/keywords/admin/xydc-config', { clear_token: true });
+            fill(data);
+            setMsg({ ok: true, text: '已清除 MCP Token' });
+          })} disabled={!!busy} className="btn btn-ghost border text-sm">清除 Token</button>
+        )}
+      </div>
+      {msg && <div className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</div>}
     </div>
   );
 }

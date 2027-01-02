@@ -575,6 +575,69 @@ db.exec(`CREATE TABLE IF NOT EXISTS patent_check_hits (
   PRIMARY KEY (source, country, code, rank)
 )`);
 
+// 蓝海关键词（西柚洞察）：每次研究一行。product_key = 父子组（DropLJ 的 F-SKU、DropHR 的父体编号，前缀 f:）或单个 SKU（前缀 s:），
+// 同一组的子体共用研究结果和关键词库。status = queued / running / done / failed；params = 种子词、参考 ASIN、竞品品牌等
+db.exec(`CREATE TABLE IF NOT EXISTS kw_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  country TEXT NOT NULL,
+  code TEXT NOT NULL,
+  product_key TEXT NOT NULL,
+  params TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',
+  step TEXT,
+  credits_est INTEGER DEFAULT 0,
+  credits_used INTEGER DEFAULT 0,
+  total INTEGER DEFAULT 0,
+  blue INTEGER DEFAULT 0,
+  error TEXT,
+  created_by INTEGER,
+  created_at TEXT,
+  started_at TEXT,
+  finished_at TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_kw_runs_product ON kw_runs(source, country, product_key, id)');
+// 一次研究找到的每个关键词：data = 指标 / 趋势 / 竞品情况（JSON），score = 蓝海分，tier = blue / promising / red / off
+db.exec(`CREATE TABLE IF NOT EXISTS kw_candidates (
+  run_id INTEGER NOT NULL,
+  keyword TEXT NOT NULL,
+  score REAL,
+  tier TEXT,
+  data TEXT NOT NULL,
+  PRIMARY KEY (run_id, keyword)
+) WITHOUT ROWID`);
+// 关键词库：按产品组记采用 / 忽略（重新研究不丢），manual = 手动加的词
+db.exec(`CREATE TABLE IF NOT EXISTS kw_library (
+  source TEXT NOT NULL,
+  country TEXT NOT NULL,
+  product_key TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  status TEXT NOT NULL,
+  manual INTEGER DEFAULT 0,
+  updated_by INTEGER,
+  updated_at TEXT,
+  PRIMARY KEY (source, country, product_key, keyword)
+) WITHOUT ROWID`);
+// 每次调用西柚的记录：花了多少额度、是否成功（周预算按这里算）
+db.exec(`CREATE TABLE IF NOT EXISTS xydc_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  run_id INTEGER,
+  credits INTEGER DEFAULT 0,
+  ok INTEGER DEFAULT 1,
+  ms INTEGER,
+  error TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_xydc_calls_at ON xydc_calls(at)');
+// 西柚的成功结果缓存（同样的工具 + 参数一周内直接用，不再扣额度；西柚的关键词数据本来就是按周更新）
+db.exec(`CREATE TABLE IF NOT EXISTS xydc_cache (
+  key TEXT PRIMARY KEY,
+  tool TEXT NOT NULL,
+  at TEXT NOT NULL,
+  data TEXT NOT NULL
+)`);
+
 // 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。
 // 确认采购时按它决定推送到哪个供应商；DropHR 订单的供应商单号存在 dropxl_order_id（HomeRoots 发票号）。
 (function ensureOrderSupplierColumn() {
