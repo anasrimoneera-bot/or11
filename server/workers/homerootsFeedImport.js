@@ -1,8 +1,10 @@
-// DropHR（HomeRoots）Feed 文件导入子进程：产品资料 → 库存价格 → 父子关系（一次可以只传其中几个）。
+// DropHR（HomeRoots）Feed 文件导入子进程：产品资料（全量 / 新品）→ 库存价格 → 父子关系（一次可以只传其中几个）。
 // 由 server/homerootsJobs.js 的 startFeedImport 用 child_process.fork 启动：
-//   收到 { type:'start', files: [{ path, name }] }；回发 { type:'progress', file, kind, rows } / { type:'done', result } / { type:'error', error }
-// 上传的文件用完就删。
+//   收到 { type:'start', files: [{ path, name, gz }] }；回发 { type:'progress', file, kind, rows } / { type:'done', result } / { type:'error', error }
+// gz = 网页上传前压缩过（.csv.gz），边解压边读。上传的文件用完就删。
 const fs = require('fs');
+const zlib = require('zlib');
+const { pipeline } = require('stream');
 const db = require('../db');
 const hr = require('../homeroots');
 const feed = require('../homerootsFeed');
@@ -23,7 +25,11 @@ async function* xlsxRows(file) {
     break;
   }
 }
-const rowsOf = (f) => (/\.xlsx$/i.test(f.name) ? xlsxRows(f.path) : feed.csvRows(fs.createReadStream(f.path, { highWaterMark: 1 << 20 })));
+function rowsOf(f) {
+  if (/\.xlsx$/i.test(f.name)) return xlsxRows(f.path);
+  const file = fs.createReadStream(f.path, { highWaterMark: 1 << 20 });
+  return feed.csvRows(f.gz ? pipeline(file, zlib.createGunzip({ chunkSize: 1 << 20 }), () => {}) : file);
+}
 
 // 先读表头认出每个文件是哪一种
 async function detect(f) {
@@ -79,8 +85,10 @@ async function eachBatch(f, parse, write) {
   return { rows, skipped };
 }
 
-// 产品资料：标题 / 描述 / 卖点 / 图片 / 参数 / 尺寸重量包装 / 备货天数 / 分类。价格库存不在这个文件里取（以库存价格 feed 为准）。
-// 新产品先不显示（active = 0），等库存价格 feed 里有它才上架
+// 产品资料（全量 dropshipping.csv 或只有新品的 dropshipping_newness.csv，表头一样）：标题 / 描述 / 卖点 / 图片 / 参数 /
+// 尺寸重量包装 / 备货天数 / 分类。价格库存不在这个文件里取（以库存价格 feed 为准）。
+// 新产品先不显示（active = 0），等库存价格 feed 里有它才上架（同一批一起传就马上上架）
+const Q_EXISTS = db.prepare('SELECT 1 FROM homeroots_products WHERE ocid = ?');
 const upsertProduct = db.prepare(`
   INSERT INTO homeroots_products (ocid, sku, barcode, title, description, bullets, images, attributes, specs, leadtime, category_id, active)
   VALUES (@ocid, @sku, @barcode, @title, @description, @bullets, @images, @attributes, @specs, @leadtime, @category_id, 0)
@@ -88,13 +96,17 @@ const upsertProduct = db.prepare(`
     description = excluded.description, bullets = excluded.bullets, images = excluded.images, attributes = excluded.attributes,
     specs = excluded.specs, leadtime = COALESCE(excluded.leadtime, leadtime), category_id = COALESCE(excluded.category_id, category_id)`);
 async function importProducts(f, categories) {
-  return eachBatch(f, feed.productRow, (p) => {
+  let added = 0;
+  const r = await eachBatch(f, feed.productRow, (p) => {
     if (p.category_id && p.category_name) categories.set(p.category_id, p.category_name);
+    if (!Q_EXISTS.get(p.ocid)) added++;
     upsertProduct.run({ ...p, sku: hr.skuOf(p.ocid) });
   });
+  return { ...r, added };
 }
 
 // 库存价格：价格 / 促销 / 运费 / 库存 / 到货日期 / 分类；库存比上次少的记入爆款分析。
+// added = 第一次有价格库存（新上架）的产品，包括同一批刚从产品资料导进来的新品。
 // 整份 feed（行数不少于现有在售产品的一半）导完后，不在里面的产品下架（不显示、库存清 0，不记入爆款分析）
 const Q_OLD = db.prepare('SELECT stock, inventory_at FROM homeroots_products WHERE ocid = ?');
 const upsertInventory = db.prepare(`
@@ -116,8 +128,8 @@ async function importInventory(f, categories, at) {
   const r = await eachBatch(f, feed.inventoryRow, (p) => {
     if (p.category_id && p.category_name) categories.set(p.category_id, p.category_name);
     const old = Q_OLD.get(p.ocid);
-    if (!old) added++;
-    else if (old.inventory_at && old.stock > p.stock) { addDrop.run(hr.COUNTRY, hr.skuOf(p.ocid), day, old.stock - p.stock); drops++; }
+    if (!old?.inventory_at) added++;
+    else if (old.stock > p.stock) { addDrop.run(hr.COUNTRY, hr.skuOf(p.ocid), day, old.stock - p.stock); drops++; }
     upsertInventory.run({ ...p, sku: hr.skuOf(p.ocid), at });
   });
   const full = r.rows >= activeBefore / 2;
@@ -156,7 +168,7 @@ async function run(files) {
     const detected = [];
     for (const f of files) detected.push(await detect(f));
     const bad = detected.filter(f => !f.kind);
-    if (bad.length) throw new Error(`认不出这些文件（要 HomeRoots「Data Feeds → Export to File」导出的 Inventory & Pricing / Product Info / parent_child）：${bad.map(f => f.name).join('、')}`);
+    if (bad.length) throw new Error(`认不出这些文件（要 HomeRoots「Data Feeds → Export to File」导出的 inventory_and_pricing / dropshipping / dropshipping_newness / parentChild）：${bad.map(f => f.name).join('、')}`);
     const categories = new Map();
     for (const f of detected.sort((a, b) => ORDER[a.kind] - ORDER[b.kind])) {
       const r = f.kind === 'product' ? await importProducts(f, categories)
@@ -170,7 +182,8 @@ async function run(files) {
       SET family = (SELECT parent_sku FROM homeroots_families f WHERE f.ocid = homeroots_products.ocid)
       WHERE family IS NOT (SELECT parent_sku FROM homeroots_families f WHERE f.ocid = homeroots_products.ocid)`).run().changes).immediate();
     result.seconds = Math.round((Date.now() - started) / 1000);
-    hr.setSetting('homeroots_feed_at', at);
+    // 「价格库存更新于」只跟库存价格 feed 走（只传了产品资料 / 父子关系不算）
+    if (result.files.some(f => f.kind === 'inventory')) hr.setSetting('homeroots_feed_at', at);
     send({ type: 'done', result });
     process.exitCode = 0;
   } catch (e) {

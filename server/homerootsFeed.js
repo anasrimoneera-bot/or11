@@ -1,7 +1,8 @@
-// DropHR（HomeRoots）Feed 文件：HomeRoots 后台「Data Feeds → Export to File」导出的三种文件，认表头不认文件名：
-//   inventory    = Inventory & Pricing Feed.csv（全部可代发产品的价格 / 促销价 / 运费 / 库存 / 分类）
-//   product      = Product Info Feed.csv（标题 / 描述 / 卖点 / 图片 / 尺寸重量 / 包装 / 属性）
-//   parent_child = parent_child.xlsx（ParentSKU → SKU + 款式类型 / 款式值）
+// DropHR（HomeRoots）Feed 文件：HomeRoots 后台「Data Feeds → Export to File」导出的四个文件，认表头不认文件名：
+//   inventory    = inventory_and_pricing.csv（全部可代发产品的价格 / 促销价 / 运费 / 库存 / 分类）
+//   product      = dropshipping.csv（全部产品的标题 / 描述 / 卖点 / 图片 / 尺寸重量 / 包装 / 属性）
+//                  dropshipping_newness.csv（同样的表头，只有新品，几千行）
+//   parent_child = parentChild.xlsx（ParentSKU → SKU + 款式类型 / 款式值）
 // SKU 就是 API 里的 ocid（ERP 里记成 HR + SKU）。这里只放解析，写库在 workers/homerootsFeedImport.js
 const { StringDecoder } = require('string_decoder');
 
