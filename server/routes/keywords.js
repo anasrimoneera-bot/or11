@@ -46,9 +46,10 @@ router.get('/product', canKw, (req, res) => {
     configured: xydc.hasToken(), site: p.site,
     product: { code: p.code, title: p.title, key: p.key, variants: p.variants.length },
     suggestion: { own_asins: kr.ownAsins(p.country, p.variants.map(v => v.sku)) },
-    // 「去亚马逊搜」：用完整标题搜，每次从 zips 里随机挑一个配送邮编（书签在亚马逊页面上改配送地址后取前 30 个自然结果）
-    amazon: p.site && kr.AMAZON[p.site] ? { ...kr.AMAZON[p.site], query: kr.amazonQuery(p.title) } : null,
-    estimate: kr.estimate(2), estimate_without_asins: kr.estimate(2, false), week: { used: kr.weekUsed(), budget: s.budget },
+    // 「去亚马逊搜」：用完整标题搜，每次从 zips 里随机挑一个配送邮编（书签在亚马逊页面上改配送地址后取前 30 个自然结果，
+    // 再取 prefixes 这几个产品主词的搜索框联想词）
+    amazon: p.site && kr.AMAZON[p.site] ? { ...kr.AMAZON[p.site], query: kr.amazonQuery(p.title), prefixes: kr.suggestPrefixes(p.title, p.site) } : null,
+    estimate: kr.estimate(2, true, 100), estimate_without_asins: kr.estimate(2, false), week: { used: kr.weekUsed(), budget: s.budget },
     run: runView(run),
     result: done ? {
       run_id: done.id, finished_at: done.finished_at, credits_used: done.credits_used, params: parse(done.params),
@@ -68,7 +69,9 @@ router.post('/run', canKw, audit, (req, res) => {
   if (last && ['queued', 'running'].includes(last.status)) return res.status(409).json({ error: '这个产品正在研究中，请等它跑完' });
   const seeds = cleanList(req.body?.seeds, 3, 80).map(x => x.toLowerCase());
   const asins = cleanList(req.body?.asins, 30, 10).map(a => a.toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
-  const est = kr.estimate(Math.max(seeds.length, 2), asins.length > 0);
+  // 书签取回来的亚马逊搜索框联想词（数组，不按逗号拆）
+  const suggest = cleanList(Array.isArray(req.body?.suggest) ? req.body.suggest : [], 200, 80).map(x => x.toLowerCase());
+  const est = kr.estimate(Math.max(seeds.length, 2), asins.length > 0, suggest.length);
   const { budget } = kr.settings();
   const used = kr.weekUsed();
   if (used + est > budget) {
@@ -76,7 +79,7 @@ router.post('/run', canKw, audit, (req, res) => {
   }
   const id = db.prepare(`INSERT INTO kw_runs (source, country, code, product_key, params, status, credits_est, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`)
-    .run(p.source, p.country, p.code, p.key, JSON.stringify({ seeds, asins }), est, req.user.id, new Date().toISOString()).lastInsertRowid;
+    .run(p.source, p.country, p.code, p.key, JSON.stringify({ seeds, asins, suggest }), est, req.user.id, new Date().toISOString()).lastInsertRowid;
   kr.enqueue(id);
   setAudit(res, {
     target_id: String(id), target_name: `${p.code}（${p.site}）`,
