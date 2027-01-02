@@ -244,6 +244,20 @@ async function multiAsinKeywords(site, asins, { pageSize = 200, months = 0 } = {
   };
 }
 
+// 一个 ASIN 所在父体（全部款式合起来）带来流量的关键词：近 7 天；months > 0 最近几个自然月。新上架的子体常常没有，父体有
+async function parentAsinKeywords(site, asin, { pageSize = 100, months = 0 } = {}, opts) {
+  const args = { country: site, asin, page_size: pageSize };
+  if (months > 0) {
+    const [start, end] = monthSpan(months);
+    Object.assign(args, { start_month: start.slice(0, 7), end_month: end.slice(0, 7) });
+  }
+  const { data, credits } = await callTool(months > 0 ? 'get_parent_asin_keywords_monthly' : 'get_parent_asin_keywords', args, opts);
+  return {
+    credits, total: num(data.total),
+    list: (data.list || []).map(k => ({ keyword: k.searchTerm, zh: k.searchTermZh || null, traffic: num(k.trafficSummary?.traffic?.total), asins: [asin], relevance: null })),
+  };
+}
+
 // 最近 weeks 周的搜索量趋势：Map(关键词 → [{ week, volume, rank }]，旧 → 新)
 async function abaTrends(site, keywords, weeks, opts) {
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -287,6 +301,7 @@ function setToken(token) {
 }
 
 module.exports = {
-  SITES, config, hasToken, setToken, callTool, quota, searchProducts, relatedKeywords, keywordInfo, multiAsinKeywords, abaTrends, keywordAsins, asinInfo,
+  SITES, config, hasToken, setToken, callTool, quota, searchProducts, relatedKeywords, keywordInfo, multiAsinKeywords, parentAsinKeywords, abaTrends,
+  keywordAsins, asinInfo,
   XydcError, fromRelated, fromInfo,
 };

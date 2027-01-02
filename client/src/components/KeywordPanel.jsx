@@ -14,19 +14,29 @@ const TIERS = [
 const TIER = Object.fromEntries(TIERS.map(t => [t.key, t]));
 const REASON = {
   brand: '品牌词', info: '信息类', asin: '含 ASIN', irrelevant: '不相关', other_product: '别的产品', low_volume: '搜索量太少', no_data: '西柚没有搜索量',
-  weak: '分数低', sibling: '属于其他款式',
+  weak: '分数低', sibling: '属于其他款式', mismatch: '规格对不上', loose: '不够相关',
 };
-const STEPS = [['asins', '找参考商品'], ['competitors', '看竞品流量词'], ['related', '以词找词'], ['metrics', '补指标'], ['trends', '查趋势'],
+const MISMATCH = { pieces: '件数', seats: '人数', material: '材质', colour: '颜色', place: '室内 / 室外' };
+const STEPS = [['asins', '找参考商品'], ['competitors', '反查参考 ASIN 的关键词'], ['related', '以词找词'], ['metrics', '补指标'], ['trends', '查趋势'],
   ['competition', '查头部竞争'], ['saving', '保存']];
 const DIFF = { easy: '容易', normal: '一般', difficult: '难', very_difficult: '很难' };
-const SEED_FROM = { manual: '手填', competitors: '参考 ASIN 的流量词', title: '从标题推的' };
+const SEED_FROM = { manual: '手填', competitors: '反查词', amazon: '亚马逊联想词', mixed: '反查词 + 亚马逊联想词', title: '从标题推的' };
+const OK_REASONS = ['low_volume', 'no_data', 'weak'];
 const CUR = { US: '$', UK: '£', DE: '€', FR: '€', IT: '€', ES: '€' };
 const STOP = new Set('a an the for with and or of in on to by at from'.split(' '));
 const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
 const fmt = (v) => (v == null ? '—' : Number(v).toLocaleString());
 
-// 当前 SKU 看：关键词只属于别的款式（如 queen）就算不适用
-const tierFor = (c, code) => (c.variants?.length && !c.variants.includes(code) ? { tier: 'off', reason: 'sibling' } : { tier: c.tier, reason: c.reason });
+// 当前 SKU 看：关键词只属于别的款式（如 queen）就算不适用；relevant = 严格相关（以前的研究没有这个字段，按档位推）
+const tierFor = (c, code) => {
+  if (c.variants?.length && !c.variants.includes(code)) return { tier: 'off', reason: 'sibling', relevant: false };
+  return { tier: c.tier, reason: c.reason, relevant: c.relevant ?? (c.tier !== 'off' || OK_REASONS.includes(c.reason)) };
+};
+
+const reasonText = (c) => `${REASON[c.reason] || ''}${c.reason === 'mismatch' && MISMATCH[c.mismatch] ? `（${MISMATCH[c.mismatch]}）` : ''}`;
+// 这个词从哪来：反查（几个参考 ASIN 靠它拿流量）/ 亚马逊搜索框联想 / 以词找词
+const sourcesOf = (c) => [c.competitor_refs ? `反查 ×${c.competitor_refs}` : '', c.amazon || c.origin === 'amazon' ? '亚马逊联想' : '',
+  c.origin === 'related' ? '以词找词' : ''].filter(Boolean).join(' + ');
 
 // 后台搜索词：已采用的词按分数拆成不重复的单词，去掉品牌和介词，最多 249 字节
 function searchTerms(keywords, brands) {
@@ -63,11 +73,12 @@ export default function KeywordPanel({ source, country, code }) {
   const [busy, setBusy] = useState(false);
   const [seeds, setSeeds] = useState('');
   const [asins, setAsins] = useState('');
-  const [tab, setTab] = useState('blue');
+  const [tab, setTab] = useState('relevant');
   const [shown, setShown] = useState(50);
   const [manual, setManual] = useState('');
   const [found, setFound] = useState([]);   // 亚马逊搜到的前 30 个（带标题、主图）
-  const [amz, setAmz] = useState(null);     // { zip, location, waiting }
+  const [suggest, setSuggest] = useState([]); // 亚马逊搜索框联想词（书签取回来的）
+  const [amz, setAmz] = useState(null);     // { zip, location, waiting, oldBookmark }
   const amazonWin = useRef(null);
   const openedAt = useRef(0);               // 点「去亚马逊搜」的时间：只收之后从亚马逊填回来的
   const cur = useRef('');
@@ -79,15 +90,16 @@ export default function KeywordPanel({ source, country, code }) {
       .catch(e => { if (cur.current === k) setInfo(e.response?.status === 403 ? { hidden: true } : { error: e.response?.data?.error || '加载失败' }); });
   };
   useEffect(() => {
-    setInfo(null); setErr(''); setTab('blue'); setShown(50); setSeeds(''); setAsins(''); setFound([]); setAmz(null);
+    setInfo(null); setErr(''); setTab('relevant'); setShown(50); setSeeds(''); setAsins(''); setFound([]); setSuggest([]); setAmz(null);
     openedAt.current = 0;
     amazonWin.current = null;
     load();
     // eslint-disable-next-line
   }, [source, country, code]);
-  // 参考 ASIN 默认用上次研究时从亚马逊取到的；种子词不再从标题推（常常没数据），不填就用竞品流量词
+  // 参考 ASIN、亚马逊联想词默认用上次研究时从亚马逊取到的；种子词不填就用反查词 / 联想词
   useEffect(() => {
     if (info?.result?.params?.asins?.length) setAsins(a => a || info.result.params.asins.join(', '));
+    if (info?.result?.params?.suggest?.length) setSuggest(s => (s.length ? s : info.result.params.suggest));
   }, [info]);
   // 亚马逊页面上点书签后发回来的前 30 个 ASIN：只认我们打开的那个亚马逊页面
   // 两条路：打开的亚马逊页面直接发消息过来；或者书签跳到 ERP 接收页（public/amazon-asins.html）写 localStorage。
@@ -105,7 +117,9 @@ export default function KeywordPanel({ source, country, code }) {
       }));
       setFound(list);
       setAsins(list.map(x => x.asin).join(', '));
-      setAmz({ zip: String(d.zip || '').slice(0, 12), location: String(d.location || '').slice(0, 80) });
+      // 旧版书签不取联想词（没有 suggest 字段）：提示重新拖一次
+      setSuggest((Array.isArray(d.suggest) ? d.suggest : []).map(x => String(x || '').toLowerCase().trim().slice(0, 80)).filter(Boolean).slice(0, 200));
+      setAmz({ zip: String(d.zip || '').slice(0, 12), location: String(d.location || '').slice(0, 80), oldBookmark: !Array.isArray(d.suggest) });
       return true;
     };
     const onMsg = (e) => {
@@ -136,8 +150,17 @@ export default function KeywordPanel({ source, country, code }) {
   }, [info]);
   const cands = useMemo(() => (info?.result?.candidates || []).map(c => ({ ...c, ...tierFor(c, code) })), [info, code]);
   const lib = useMemo(() => new Map((info?.library || []).map(l => [l.keyword, l])), [info]);
-  const counts = useMemo(() => Object.fromEntries(TIERS.map(t => [t.key, cands.filter(c => c.tier === t.key).length])), [cands]);
-  const rows = useMemo(() => cands.filter(c => (tab === 'adopted' ? lib.get(c.keyword)?.status === 'adopted' : c.tier === tab)), [cands, lib, tab]);
+  // 蓝海 / 潜力 / 红海只算严格相关的；「相关词」= 全部严格相关的（搜索量少的也在），「不相关」= 其余的（默认不显示）
+  const counts = useMemo(() => ({
+    ...Object.fromEntries(TIERS.map(t => [t.key, cands.filter(c => c.relevant && c.tier === t.key).length])),
+    relevant: cands.filter(c => c.relevant).length, off: cands.filter(c => !c.relevant).length,
+  }), [cands]);
+  const rows = useMemo(() => {
+    if (tab === 'adopted') return cands.filter(c => lib.get(c.keyword)?.status === 'adopted');
+    if (tab === 'off') return cands.filter(c => !c.relevant);
+    if (tab === 'relevant') return cands.filter(c => c.relevant).sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1) || b.score - a.score);
+    return cands.filter(c => c.relevant && c.tier === tab);
+  }, [cands, lib, tab]);
 
   if (!info || info.hidden) return null;
   if (info.error) return <div className="bg-white rounded-xl shadow p-4 text-sm text-red-600">蓝海关键词：{info.error}</div>;
@@ -146,6 +169,7 @@ export default function KeywordPanel({ source, country, code }) {
   const sym = CUR[info.site] || '$';
   const adopted = (info.library || []).filter(l => l.status === 'adopted');
   const brands = info.result?.params?.brands || [];
+  const funnel = info.result?.params?.funnel;
   const scoreOf = (k) => cands.find(c => c.keyword === k)?.score || 0;
 
   const asinCount = asins.split(/[,，\s]+/).filter(a => /^[A-Z0-9]{10}$/i.test(a)).length;
@@ -154,7 +178,8 @@ export default function KeywordPanel({ source, country, code }) {
   const openAmazon = () => {
     const a = info.amazon;
     const zip = a.zips[Math.floor(Math.random() * a.zips.length)];
-    const url = `https://${a.host}/s?k=${encodeURIComponent(a.query)}&b2bzip=${encodeURIComponent(zip)}&b2bo=${encodeURIComponent(window.location.origin)}`;
+    const url = `https://${a.host}/s?k=${encodeURIComponent(a.query)}&b2bzip=${encodeURIComponent(zip)}&b2bo=${encodeURIComponent(window.location.origin)}`
+      + `&b2bkw=${encodeURIComponent((a.prefixes || []).join('|'))}`;
     openedAt.current = Date.now();
     amazonWin.current = window.open(url, '_blank');
     setAmz({ zip, waiting: true });
@@ -172,7 +197,8 @@ export default function KeywordPanel({ source, country, code }) {
     setBusy(true);
     setErr('');
     try {
-      await api.post('/keywords/run', { source, country, code, seeds: seeds.split(/[,，\n]/).map(s => s.trim()).filter(Boolean), asins });
+      await api.post('/keywords/run', { source, country, code, seeds: seeds.split(/[,，\n]/).map(s => s.trim()).filter(Boolean), asins, suggest });
+      setTab('relevant');
       await load();
     } catch (e) {
       setErr(e.response?.data?.error || '开始研究失败');
@@ -201,8 +227,8 @@ export default function KeywordPanel({ source, country, code }) {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const head = ['关键词', '中文', '档位', '原因', '蓝海分', '周搜索量', '相关度', '竞争难度', '头部3个ASIN点击份额', '点击转化率', 'CPC', '来源', '关键词库'];
     const libLabel = (k) => ({ adopted: '已采用', ignored: '已忽略' }[lib.get(k)?.status] || '');
-    const lines = cands.map(c => [c.keyword, c.zh, TIER[c.tier]?.label, REASON[c.reason] || '', c.score, c.volume, c.relevance,
-      DIFF[c.difficulty_tier] || c.difficulty, pct(c.top3_click), pct(c.cvr), c.cpc, c.origin === 'competitor' ? '竞品流量词' : '以词找词', libLabel(c.keyword)]);
+    const lines = cands.map(c => [c.keyword, c.zh, c.relevant ? (c.tier === 'off' ? '相关' : TIER[c.tier]?.label) : '不相关', reasonText(c), c.score, c.volume, c.relevance,
+      DIFF[c.difficulty_tier] || c.difficulty, pct(c.top3_click), pct(c.cvr), c.cpc, sourcesOf(c), libLabel(c.keyword)]);
     const blob = new Blob([`\uFEFF${[head, ...lines].map(l => l.map(esc).join(',')).join('\n')}`], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -267,6 +293,14 @@ export default function KeywordPanel({ source, country, code }) {
                 </div>
               </div>
             )}
+            {(suggest.length > 0 || amz?.oldBookmark) && (
+              <div className="text-xs text-gray-500" title={suggest.join('\n')}>
+                {suggest.length > 0 && `亚马逊搜索框联想词 ${suggest.length} 个（${suggest.slice(0, 3).join('、')}…），研究时和反查词一起筛`}
+                {amz?.oldBookmark && (
+                  <span className="text-amber-700">书签是旧版的，没取搜索框联想词：把上面的 📌 重新拖到书签栏（替换旧的），在亚马逊页面再点一次</span>
+                )}
+              </div>
+            )}
             <input className="field font-mono text-xs" value={asins} onChange={e => { setAsins(e.target.value); setFound([]); }}
               placeholder="点「去亚马逊搜」后在亚马逊页面点书签自动填；也可以手动粘贴 B0XXXXXXXX, …" />
           </div>
@@ -292,12 +326,27 @@ export default function KeywordPanel({ source, country, code }) {
       {info.result && (
         <>
           <div className="flex items-center gap-2 flex-wrap text-sm">
-            {[...TIERS, { key: 'adopted', label: '已采用' }].map(t => (
+            {[{ key: 'relevant', label: '相关词' }, ...TIERS.filter(t => t.key !== 'off'), { key: 'adopted', label: '已采用' }].map(t => (
               <button key={t.key} type="button" onClick={() => { setTab(t.key); setShown(50); }}
                 className={`px-3 py-1 rounded-full border ${tab === t.key ? 'border-brand bg-brand-50 text-brand font-medium' : 'border-gray-200 text-gray-600 hover:border-gray-400'}`}>
                 {t.label} {t.key === 'adopted' ? adopted.length : counts[t.key]}
               </button>
             ))}
+            {counts.off > 0 && (
+              <button type="button" onClick={() => { setTab(tab === 'off' ? 'relevant' : 'off'); setShown(50); }}
+                className={`text-xs underline ${tab === 'off' ? 'text-brand font-medium' : 'text-gray-400 hover:text-gray-600'}`}>
+                {tab === 'off' ? '收起不相关的' : `不相关的 ${counts.off} 个（看为什么去掉）`}
+              </button>
+            )}
+          </div>
+          {funnel && (
+            <div className="text-xs text-gray-600 bg-gray-50 rounded px-2 py-1">
+              反查 {funnel.asins} 个参考 ASIN：{funnel.asins_with_data} 个在西柚有词，共 {funnel.reverse} 个词
+              {funnel.parent_checked ? `（子体没词，又按父体查了 ${funnel.parent_checked} 个，找到 ${funnel.parent} 个）` : ''}
+              {' · '}亚马逊联想词 {funnel.amazon} 个 · 以词找词 {funnel.related} 个 → 合并 {funnel.total} 个，去掉不相关的，严格相关 {funnel.relevant} 个
+            </div>
+          )}
+          <div>
             <span className="text-xs text-gray-400">
               种子词：{(info.result.params?.seeds || []).join(' / ')}
               {SEED_FROM[info.result.params?.seed_from] ? `（${SEED_FROM[info.result.params.seed_from]}）` : ''}
@@ -306,9 +355,13 @@ export default function KeywordPanel({ source, country, code }) {
               {info.result.params?.relevance_by === 'words' && ' · 相关度按词判断（西柚给不出）'}
             </span>
           </div>
-          {!cands.length && (
+          {!counts.relevant && (
             <div className="text-sm text-amber-700 bg-amber-50 rounded-lg p-3">
-              这次没找到关键词：参考 ASIN 太少，或者种子词在西柚没有数据。先点「🔎 去亚马逊搜」取参考 ASIN，种子词留空，再重新研究。
+              这次没有严格相关的关键词。
+              {funnel && !funnel.asins_with_data ? `西柚对这 ${funnel.asins} 个参考 ASIN 都没有反查数据（新上架的商品常见）。` : ''}
+              {!funnel?.amazon
+                ? '先点「🔎 去亚马逊搜」，在亚马逊页面点书签（新版书签会同时取搜索框联想词），再重新研究。'
+                : '可以手填一个种子词再重新研究。'}
             </div>
           )}
           <div className="overflow-x-auto border rounded-lg">
@@ -335,7 +388,7 @@ export default function KeywordPanel({ source, country, code }) {
                       <td className="px-2 py-1.5">
                         <div className="font-medium text-gray-900">{c.keyword}</div>
                         <div className="text-xs text-gray-400">
-                          {c.zh || ''}{c.origin === 'competitor' ? ` · 竞品流量词${c.competitor_refs > 1 ? ` ×${c.competitor_refs}` : ''}` : ''}
+                          {[c.zh, sourcesOf(c)].filter(Boolean).join(' · ')}
                           {c.competition?.weak_share != null ? ` · 前 10 名里评论少于 300 的 ${pct(c.competition.weak_share)}` : ''}
                         </div>
                       </td>
@@ -347,10 +400,10 @@ export default function KeywordPanel({ source, country, code }) {
                       <td className="px-2 py-1.5 text-right whitespace-nowrap">{c.cpc != null ? `${sym}${c.cpc.toFixed(2)}` : '—'}</td>
                       <td className="px-2 py-1.5 text-right font-semibold">{c.score}</td>
                       <td className="px-2 py-1.5 whitespace-nowrap">
-                        <span className={`text-xs rounded px-1.5 py-0.5 ${TIER[c.tier]?.cls || ''}`}>{TIER[c.tier]?.label}</span>
+                        {!(c.relevant && c.tier === 'off') && <span className={`text-xs rounded px-1.5 py-0.5 ${TIER[c.tier]?.cls || ''}`}>{TIER[c.tier]?.label}</span>}
                         {c.reason && (
                           <span className="text-xs text-gray-400 ml-1" title={c.reason === 'sibling' ? `适合：${c.variants.join('、')}` : ''}>
-                            {REASON[c.reason]}{c.reason === 'sibling' ? ` ${c.variants[0]}${c.variants.length > 1 ? ' 等' : ''}` : ''}
+                            {reasonText(c)}{c.reason === 'sibling' ? ` ${c.variants[0]}${c.variants.length > 1 ? ' 等' : ''}` : ''}
                           </span>
                         )}
                       </td>
