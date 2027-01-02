@@ -8,16 +8,18 @@
 <body style="font: 15px/1.6 system-ui, sans-serif; padding: 32px; color: #111827">
 <p id="msg">正在填回 ERP…</p>
 <script>
-  // 书签「B2BSXLJ 抓 ASIN」在亚马逊页面上取到的 ASIN（网址 # 后面）：写进 ERP 自己的 localStorage，
+  // 书签「B2BSXLJ 抓 ASIN」在亚马逊页面上取到的 ASIN / 关键词搜索结果数（网址 # 后面）：写进 ERP 自己的 localStorage，
   // 打开着的蓝海关键词面板会收到 storage 事件自动填上（只认 ERP 面板刚打开的那个亚马逊站点）
   var el = document.getElementById('msg');
   try {
     var d = JSON.parse(decodeURIComponent(location.hash.slice(1)));
-    if (!d || d.type !== 'b2bsxlj-asins' || !Array.isArray(d.asins)) throw new Error('bad');
+    var counts = d && d.type === 'b2bsxlj-counts' && Array.isArray(d.counts);
+    if (!d || !(counts || (d.type === 'b2bsxlj-asins' && Array.isArray(d.asins)))) throw new Error('bad');
     d.at = Date.now();
-    localStorage.setItem('b2bsxlj-asins', JSON.stringify(d));
+    localStorage.setItem(d.type, JSON.stringify(d));
     history.replaceState(null, '', location.pathname);
-    el.textContent = '已把 ' + d.asins.length + ' 个 ASIN 填回 ERP 的蓝海关键词面板，可以关掉这一页。';
+    el.textContent = counts ? '已把 ' + d.counts.length + ' 个关键词的亚马逊搜索结果数填回 ERP，可以关掉这一页。'
+      : '已把 ' + d.asins.length + ' 个 ASIN 填回 ERP 的蓝海关键词面板，可以关掉这一页。';
     setTimeout(function () { window.close(); }, 1500);
   } catch (e) {
     el.textContent = '没收到 ASIN：请在亚马逊搜索结果页上点书签「B2BSXLJ 抓 ASIN」。';

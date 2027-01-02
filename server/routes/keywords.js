@@ -30,6 +30,17 @@ const Q_LAST_DONE = db.prepare(`SELECT * FROM kw_runs WHERE source = ? AND count
   ORDER BY id DESC LIMIT 1`);
 const Q_CANDS = db.prepare('SELECT keyword, score, tier, data FROM kw_candidates WHERE run_id = ? ORDER BY score DESC, keyword');
 const Q_LIB = db.prepare('SELECT keyword, status, manual, updated_at FROM kw_library WHERE source = ? AND country = ? AND product_key = ? ORDER BY updated_at DESC');
+const Q_COUNTS = db.prepare('SELECT keyword, results, checked_at FROM kw_amazon_counts WHERE site = ?');
+const Q_SET_COUNT = db.prepare(`INSERT INTO kw_amazon_counts (site, keyword, results, checked_at, checked_by) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(site, keyword) DO UPDATE SET results = excluded.results, checked_at = excluded.checked_at, checked_by = excluded.checked_by`);
+// 关键词 → 亚马逊搜索结果数（没数过的不带）
+function withCounts(site, list) {
+  const counts = new Map(Q_COUNTS.all(site).map(c => [c.keyword, c]));
+  return list.map(c => {
+    const n = counts.get(c.keyword);
+    return n ? { ...c, amazon_results: n.results, amazon_checked_at: n.checked_at } : c;
+  });
+}
 const runView = (r) => r && {
   id: r.id, status: r.status, step: r.step, credits_est: r.credits_est, credits_used: r.credits_used, total: r.total, blue: r.blue,
   error: r.error, created_at: r.created_at, finished_at: r.finished_at, created_by_name: r.created_by_name || null,
@@ -53,7 +64,7 @@ router.get('/product', canKw, (req, res) => {
     run: runView(run),
     result: done ? {
       run_id: done.id, finished_at: done.finished_at, credits_used: done.credits_used, params: parse(done.params),
-      candidates: Q_CANDS.all(done.id).map(c => ({ ...parse(c.data), keyword: c.keyword, score: c.score, tier: c.tier })),
+      candidates: withCounts(p.site, Q_CANDS.all(done.id).map(c => ({ ...parse(c.data), keyword: c.keyword, score: c.score, tier: c.tier }))),
     } : null,
     library: Q_LIB.all(p.source, p.country, p.key),
   });
@@ -70,7 +81,7 @@ router.post('/run', canKw, audit, (req, res) => {
   const seeds = cleanList(req.body?.seeds, 3, 80).map(x => x.toLowerCase());
   const asins = cleanList(req.body?.asins, 30, 10).map(a => a.toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
   // 书签取回来的亚马逊搜索框联想词（数组，不按逗号拆）
-  const suggest = cleanList(Array.isArray(req.body?.suggest) ? req.body.suggest : [], 200, 80).map(x => x.toLowerCase());
+  const suggest = cleanList(Array.isArray(req.body?.suggest) ? req.body.suggest : [], 300, 80).map(x => x.toLowerCase());
   const est = kr.estimate(Math.max(seeds.length, 2), asins.length > 0, suggest.length);
   const { budget } = kr.settings();
   const used = kr.weekUsed();
@@ -86,6 +97,19 @@ router.post('/run', canKw, audit, (req, res) => {
     summary: `蓝海关键词研究 ${p.code}（${p.site}，预计约 ${est} 西柚额度）${seeds.length ? `，种子词：${seeds.join(' / ')}` : ''}`,
   });
   res.json({ run: runView(Q_LAST_RUN.get(p.source, p.country, p.key)) });
+});
+
+// 书签数回来的亚马逊搜索结果数：[{ keyword, results }]（results = null 是没数到），一次最多 100 个
+router.put('/amazon-counts', canKw, (req, res) => {
+  const p = target(req.body);
+  if (!p?.site) return res.status(404).json({ error: '没有这个产品' });
+  const list = (Array.isArray(req.body?.counts) ? req.body.counts : []).slice(0, 100).map(c => ({
+    keyword: String(c?.keyword || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 120),
+    results: Number.isInteger(c?.results) && c.results >= 0 ? c.results : null,
+  })).filter(c => c.keyword);
+  const now = new Date().toISOString();
+  db.transaction(() => list.forEach(c => Q_SET_COUNT.run(p.site, c.keyword, c.results, now, req.user.id))).immediate();
+  res.json({ ok: true, saved: list.length });
 });
 
 // 关键词库：status = adopted 采用 / ignored 忽略 / null 取消；manual = 手动加的词

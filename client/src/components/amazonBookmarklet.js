@@ -2,7 +2,8 @@
 // 1. 网址里带 b2bzip（ERP「去亚马逊搜」随机挑的邮编）就先把配送地址改到这个邮编（和页面上手动改地址一样），再重新取这一页；
 // 2. 按页面顺序取前 30 个自然结果（跳过广告），不够 30 个再取第 2 页；
 // 3. 网址里带 b2bkw（ERP 给的产品主词，| 分隔）就取亚马逊搜索框对这些词的联想词（买家真实在搜的），
-//    第一个主词的前 6 个联想词、第二个的前 4 个再接着联想，一共最多 14 次；
+//    第一个主词的前 6 个联想词、第二个的前 4 个再接着联想，第一个主词再接 a~z，一共最多 40 次；
+// 网址里带 b2bkws（ERP「查亚马逊结果数」给的关键词）时改成数每个词在亚马逊的搜索结果数，不取 ASIN；
 // 4. 网址里带 b2bo（打开它的 ERP 网址来源）就发回那个 ERP 页面，否则复制到剪贴板。
 // 服务器上直接抓亚马逊会被当成机器人拦下来（要过验证码），所以放在你自己的浏览器里做。
 const SRC = `(async () => {
@@ -11,6 +12,41 @@ const SRC = `(async () => {
   if (!/^www\\.amazon\\./.test(location.host) || !cards(document).length) { alert('请在亚马逊的搜索结果页上点这个书签'); return; }
   const zip = P.get('b2bzip');
   const from = P.get('b2bo');
+  const back = (msg, how) => {
+    if (how === 'opener') { try { window.opener.postMessage(msg, from); return; } catch (e) {} }
+    location.href = from + '/amazon-asins.html#' + encodeURIComponent(JSON.stringify(msg));
+  };
+  // 数结果模式（ERP「查亚马逊结果数」打开的，网址带 b2bkws）：每个词搜一次，读页面里的 totalResultCount（读到就停，不下载整页），
+  // 隔 0.8 秒一个；碰到验证码就停，已经数到的照样发回
+  const kws = (P.get('b2bkws') || '').split('|').map(s => s.trim()).filter(Boolean).slice(0, 60);
+  if (kws.length && from) {
+    const counts = [];
+    let blocked = false;
+    for (const k of kws) {
+      document.title = 'B2BSXLJ 数结果 ' + (counts.length + 1) + '/' + kws.length;
+      try {
+        const r = await fetch('/s?k=' + encodeURIComponent(k), { credentials: 'include' });
+        const rd = r.body.getReader();
+        const dec = new TextDecoder();
+        let t = '';
+        let n = null;
+        while (t.length < 4e6) {
+          const c = await rd.read();
+          if (c.done) break;
+          t += dec.decode(c.value, { stream: true });
+          const m = t.match(/"totalResultCount":(\\d+)/);
+          if (m) { n = Number(m[1]); break; }
+        }
+        rd.cancel().catch(() => {});
+        if (n == null && /validateCaptcha/.test(t)) { blocked = true; break; }
+        counts.push({ keyword: k, results: n });
+      } catch (e) { counts.push({ keyword: k, results: null }); }
+      await new Promise(res => setTimeout(res, 800));
+    }
+    alert('B2BSXLJ：数好 ' + counts.length + ' 个词的亚马逊搜索结果数' + (blocked ? '（亚马逊要验证码，停在这里；过一会再点一次书签接着数）' : '') + '，马上填回 ERP');
+    back({ type: 'b2bsxlj-counts', host: location.host, counts }, window.opener ? 'opener' : 'page');
+    return;
+  }
   const kw = (P.get('b2bkw') || '').split('|').map(s => s.trim().toLowerCase()).filter(Boolean).slice(0, 4);
   P.delete('b2bzip'); P.delete('b2bo'); P.delete('b2bkw');
   const clean = location.pathname + '?' + P.toString();
@@ -67,7 +103,9 @@ const SRC = `(async () => {
     const list = await ask(kw[i]);
     if (i < 2) for (const s of list.filter(s => s !== kw[i]).slice(0, i ? 4 : 6)) await ask(s);
   }
-  const msg = { type: 'b2bsxlj-asins', host: location.host, query: P.get('k') || '', zip: used, location: loc, asins: out, suggest: suggest.slice(0, 200) };
+  // 长尾：第一个主词后面接 a~z（garten essgruppe a… → aluminium、ausziehbar…）
+  if (kw[0]) for (const ch of 'abcdefghijklmnopqrstuvwxyz') await ask(kw[0] + ' ' + ch);
+  const msg = { type: 'b2bsxlj-asins', host: location.host, query: P.get('k') || '', zip: used, location: loc, asins: out, suggest: suggest.slice(0, 300) };
   // 发回 ERP：能直接发给打开它的 ERP 页面就发；浏览器切断了两页之间的联系时跳到 ERP 的接收页（写进 ERP 自己的 localStorage，
   // ERP 页面会自动填上）；不是从 ERP 打开的就复制到剪贴板
   let how = 'copy';
