@@ -59,7 +59,8 @@ function productInfo(source, country, rawCode) {
 
 // ---------- 种子词：从标题里取产品名（去掉品牌、尺寸、颜色之前的修饰）----------
 const BRAND_WORDS = /\b(?:b2bsxlj|vida\s*xl|drop\s*xl|homeroots)\b/gi;
-const MEASURE = /\d+(?:[.,]\d+)?\s*(?:"|''|'|″|′|inch(?:es)?|in\b|cm|mm|m\b|ft|feet|l\b|kg|lbs?|pcs?|pieces?|stück|pz)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:"|'|cm|mm|m\b|ft)?)*/gi;
+// 件数也算（7-tlg.、3-teilig、2er、4-pack、5 pièces）
+const MEASURE = /\d+(?:[.,]\d+)?\s*(?:"|''|'|″|′|inch(?:es)?|in\b|cm|mm|m\b|ft|feet|l\b|kg|lbs?|pcs?|pieces?|stück|pz|-?\s*tlg\b\.?|-?\s*teilig\w*|er\b|-?\s*pack\b|pièces?|pezzi|piezas)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:"|'|cm|mm|m\b|ft)?)*/gi;
 const CLAUSE = /\s(?:with|w\/|for|featuring|including|mit|für|avec|pour|con|per|para)\s.*$/i;
 const COLOURS = new Set(('black white grey gray dark light brown beige blue green red yellow pink purple orange cream taupe ivory gold silver '
   + 'anthracite natural multicolour multicolor and schwarz weiß weiss grau dunkelgrau hellgrau braun blau grün rot gelb rosa lila creme anthrazit natur '
@@ -74,7 +75,10 @@ const stemHits = (kw, stems) => {
   const kws = words(kw);
   return stems.filter(s => hit(kws, s)).length;
 };
-const stemsOf = (title) => [...new Set(words(String(title || '').replace(BRAND_WORDS, ' ').replace(MEASURE, ' ')))]
+// 介词 / 连词 / 冠词：比较关键词和种子词、标题时不算（tisch mit 6 stühlen set ≈ outdoor tisch und stühle set）
+const STOP = new Set('mit und für von aus der die das with for and of the de la le les et pour avec du des con per di del para el los las'.split(' '));
+const content = (s) => words(s).filter(w => !STOP.has(w));
+const stemsOf = (title) => [...new Set(content(String(title || '').replace(BRAND_WORDS, ' ').replace(MEASURE, ' ')))]
   .filter(w => w.length >= 4 && !COLOURS.has(w) && !/\d/.test(w));
 // 非英文站的配件（罩子、垫子…）：只看关键词主体（mit / für … 前面），德语复合词看词尾（sitzkissen、gartenmöbelabdeckung）
 const ACCESSORY = new Set(('cover covers housse housses bâche coussin coussins copertura telo cuscino cuscini fodera '
@@ -171,11 +175,12 @@ function classify(c, ctx, s) {
     broad = c.relevance >= 40;
   } else {
     const kws = words(kw);
-    const seedMatch = ctx.seeds.some(sd => words(sd).every(w => hit(kws, w)));
+    const seedMatch = ctx.seeds.some(sd => { const cw = content(sd); return cw.length > 0 && cw.every(w => hit(kws, w)); });
     const titleHits = (ctx.titleStems || []).filter(w => hit(kws, w)).length;
     const clicked = (c.top_asins || []).some(a => ctx.refSet?.has(a));
-    relevant = seedMatch || clicked || titleHits >= 2
-      || ((c.competitor_refs || 0) >= 2 && (titleHits >= 1 || ctx.seedWords.some(w => hit(kws, w))));
+    const seedHit = ctx.seedWords.some(w => hit(kws, w));
+    const refs = c.competitor_refs || 0;
+    relevant = seedMatch || clicked || titleHits >= 2 || (refs >= 2 && (titleHits >= 1 || seedHit));
     broad = relevant || titleHits >= 1;
   }
   if (!broad) return { tier: 'off', reason: 'irrelevant' };
@@ -216,10 +221,10 @@ function variantHits(kw, variants) {
 
 const median = (a) => { const s = a.filter(x => x != null).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
-// 开始前估算要花的额度（按西柚计费规则）：参考 ASIN 来自亚马逊时查 20 个的品牌（40），否则西柚商品库找（10）；
-// 3 个竞品流量词 30、每个种子词 50、补指标 15、趋势 60、头部竞争 10
+// 开始前估算要花的额度（按西柚计费规则）：参考 ASIN 来自亚马逊时查 20 个的品牌（40）+ 30 个分两批反查（每批 100 个词 25），
+// 否则西柚商品库找（10）+ 一批反查（25）；每个种子词 50、补指标 15、趋势 60、头部竞争 10
 function estimate(seedCount, fromAmazon = true) {
-  return (fromAmazon ? 40 : 10) + 3 * 10 + seedCount * 50 + 15 + 60 + 10;
+  return (fromAmazon ? 40 + 50 : 10 + 25) + seedCount * 50 + 15 + 60 + 10;
 }
 
 // ---------- 亚马逊：各站点域名和随机配送邮编（大城市，避开海岛 / 偏远地区），搜索词 = 产品页上的完整标题去掉我们的占位品牌 ----------
@@ -279,29 +284,33 @@ async function research(runId) {
   const brandList = (seedList) => [...new Set([...brandNames.map(lc), ...s.blocklist, 'vidaxl', 'b2bsxlj', 'homeroots'])]
     .filter(b => b.length >= 3 && !seedList.some(sd => hasPhrase(sd, b)));
 
-  // 2. 竞品流量词：搜索结果排在最前的 3 个（和我们的产品最像）近 7 天靠哪些词拿流量；
-  //    西柚在这个站点近 7 天没什么数据（欧洲站的小众产品常见）→ 改看前 5 个近 12 个月的，后面以词找词也按 12 个月
+  // 2. 竞品流量词：全部参考 ASIN（亚马逊搜到的 30 个 + 我们订单里的）20 个一批一起反查近 7 天靠哪些词拿流量，
+  //    refs = 几个 ASIN 靠这个词拿流量；合起来不到 15 个词 = 西柚这个站点数据少（欧洲站的小众产品常见）→
+  //    改查近 12 个月，后面以词找词也按 12 个月
   step('competitors');
-  const compOf = async (asins, months) => {
+  const pool = asinList([...searched, ...own]).slice(0, 40);
+  const compOf = async (months) => {
     const map = new Map();
-    for (const asin of asins) {
-      const r = add(await xydc.asinKeywords(p.site, asin, { pageSize: 200, months }, opts));
+    for (let i = 0; i < pool.length; i += 20) {
+      const r = add(await xydc.multiAsinKeywords(p.site, pool.slice(i, i + 20), { pageSize: 100, months }, opts));
       for (const k of r.list) {
         const key = lc(k.keyword);
         if (!key) continue;
-        const e = map.get(key) || { traffic: 0, refs: 0, zh: k.zh };
+        const e = map.get(key) || { traffic: 0, asins: new Set(), zh: k.zh, relevance: null };
         e.traffic += k.traffic || 0;
-        e.refs += 1;
+        k.asins.forEach(a => e.asins.add(a));
+        if (k.relevance != null) e.relevance = Math.max(e.relevance ?? 0, k.relevance);
         map.set(key, e);
       }
     }
+    for (const e of map.values()) e.refs = e.asins.size;
     return map;
   };
   let months = 0;
-  let comp = await compOf(searched.slice(0, 3), 0);
-  if (comp.size < SPARSE && searched.length) {
+  let comp = await compOf(0);
+  if (comp.size < SPARSE && pool.length) {
     months = 12;
-    comp = await compOf(searched.slice(0, 5), months);
+    comp = await compOf(months);
   }
 
   // 种子词：手填的；没填就用竞品流量词里的 2 个（几个竞品都有的优先，再看和标题有几个共同词、流量，不超过 4 个词、
@@ -315,12 +324,12 @@ async function research(runId) {
     const noBrand = brandList([]);
     const common = (k) => Math.min(2, stemHits(k, titleStems));
     const ranked = [...comp.entries()]
-      .filter(([k]) => words(k).length <= 4 && !noBrand.some(b => hasPhrase(k, b)) && !/\bb0[a-z0-9]{8}\b/i.test(k)
+      .filter(([k]) => content(k).length <= 4 && !noBrand.some(b => hasPhrase(k, b)) && !/\bb0[a-z0-9]{8}\b/i.test(k)
         && (english || accessoryProduct || !accessoryOf(k)))
       .sort((a, b) => (b[1].refs >= 2) - (a[1].refs >= 2) || common(b[0]) - common(a[0]) || b[1].traffic - a[1].traffic);
     for (const [k] of ranked) {
-      const key = words(k).sort().join(' ');
-      if (!seeds.some(sd => words(sd).sort().join(' ') === key)) seeds.push(k);
+      const key = content(k).sort().join(' ');
+      if (!seeds.some(sd => content(sd).sort().join(' ') === key)) seeds.push(k);
       if (seeds.length >= (months ? 4 : 2)) break;   // 近 12 个月模式不带参考 ASIN，以词找词便宜，多查两个
     }
     if (seeds.length) seedFrom = 'competitors';
@@ -349,10 +358,6 @@ async function research(runId) {
       if (key && (!prev || (k.relevance ?? -1) > (prev.relevance ?? -1))) cands.set(key, { ...k, keyword: key, origin: 'related', seed });
     }
   }
-  // 参考 ASIN 在西柚没什么流量数据时相关度全是 0 / 个位数，没有参考价值 → 不用它，按词判断
-  const rels = [...cands.values()].map(c => c.relevance).filter(x => x != null);
-  const relevanceBy = rels.length && Math.max(...rels) >= 40 ? 'xydc' : 'words';
-  if (relevanceBy === 'words') for (const c of cands.values()) { c.xydc_relevance = c.relevance; c.relevance = null; }
   for (const [key, e] of comp) {
     const c = cands.get(key);
     if (c) Object.assign(c, { competitor_refs: e.refs, competitor_traffic: e.traffic });
@@ -365,13 +370,17 @@ async function research(runId) {
     const r = add(await xydc.keywordInfo(p.site, compOnly.map(([k]) => k), opts));
     const info = new Map(r.list.map(x => [lc(x.keyword), x]));
     for (const [k, e] of compOnly) {
-      cands.set(k, { ...(info.get(k) || {}), keyword: k, zh: info.get(k)?.zh || e.zh || null, relevance: null,
+      cands.set(k, { ...(info.get(k) || {}), keyword: k, zh: info.get(k)?.zh || e.zh || null, relevance: e.relevance,
         origin: 'competitor', competitor_refs: e.refs, competitor_traffic: e.traffic });
     }
   }
   const list = [...cands.values()];
+  // 参考 ASIN 在西柚没什么流量数据时相关度全是 0 / 个位数，没有参考价值 → 不用它，按词判断
+  const rels = list.map(c => c.relevance).filter(x => x != null);
+  const relevanceBy = rels.length && Math.max(...rels) >= 40 ? 'xydc' : 'words';
+  if (relevanceBy === 'words') for (const c of list) { c.xydc_relevance = c.relevance; c.relevance = null; }
   const attrValues = [...new Set(p.variants.flatMap(v => v.values.flatMap(x => lc(x).split(/\s*\/\s*/))).filter(Boolean))];
-  const seedWords = [...new Set(seeds.flatMap(words))];
+  const seedWords = [...new Set(seeds.flatMap(content))];
   const ctx = {
     seeds, seedWords, brands, attrValues, medianCvr: median(list.map(c => c.cvr)), english, titleStems,
     attrWords: new Set(attrValues.flatMap(words)),
@@ -386,13 +395,22 @@ async function research(runId) {
   };
   scoreAll();
 
-  // 5. 能用的前 100 个查 12 周搜索量趋势
+  // 5. 能用的前 100 个查 12 周搜索量趋势。近 12 个月模式查 52 周（每 20 个词·周 1 额度，所以最多 40 个）：
+  //    最新一周没有搜索量的（季节性产品淡季常见）用这 52 周里有数据那几周的平均，和以词找词按 12 个月给的周平均一致
   step('trends');
-  const top100 = list.filter(c => c.tier !== 'off').sort((a, b) => b.score - a.score).slice(0, 100);
-  if (top100.length) {
-    const r = add(await xydc.abaTrends(p.site, top100.map(c => c.keyword), 12, opts));
+  const need = list.filter(c => c.tier !== 'off' || (months && c.reason === 'no_data'))
+    .sort((a, b) => (b.tier !== 'off') - (a.tier !== 'off')
+      || (a.tier !== 'off' ? b.score - a.score : (b.competitor_traffic || 0) - (a.competitor_traffic || 0)))
+    .slice(0, months ? 40 : 100);
+  if (need.length) {
+    const r = add(await xydc.abaTrends(p.site, need.map(c => c.keyword), months ? 52 : 12, opts));
     const byKw = new Map([...r.map].map(([k, v]) => [lc(k), v]));
-    for (const c of top100) c.trend = byKw.get(c.keyword) || null;
+    for (const c of need) {
+      const t = byKw.get(c.keyword) || null;
+      c.trend = t ? t.slice(-12) : null;
+      const v = (t || []).map(x => x.volume).filter(x => x != null);
+      if (c.volume == null && v.length >= 4) Object.assign(c, { volume: Math.round(v.reduce((a, x) => a + x, 0) / v.length), volume_from: 'aba52' });
+    }
     scoreAll();
   }
 

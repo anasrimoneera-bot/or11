@@ -223,15 +223,24 @@ async function keywordInfo(site, keywords, opts) {
   return { credits, list };
 }
 
-// 一个 ASIN 带来流量的关键词（默认按总流量降序）：近 7 天；months > 0 改查最近几个自然月（近 7 天没数据时）
-async function asinKeywords(site, asin, { pageSize = 200, months = 0 } = {}, opts) {
-  const [start, end] = monthSpan(months);
-  const { data, credits } = months > 0
-    ? await callTool('get_asin_keywords_monthly', { country: site, asin, page_size: pageSize, start_month: start.slice(0, 7), end_month: end.slice(0, 7) }, opts)
-    : await callTool('get_asin_keywords', { country: site, asin, page_size: pageSize }, opts);
+// 一组 ASIN（一次最多 20 个）一起反查带来流量的关键词，按合计流量降序：近 7 天；months > 0 改查最近几个自然月。
+// 每个词：几个 ASIN 靠它拿流量（asins）、合计流量、西柚算的和这组 ASIN 的相关度。按返回的词计费（每 20 个 5 额度），没数据不扣
+async function multiAsinKeywords(site, asins, { pageSize = 200, months = 0 } = {}, opts) {
+  const list = [...new Set(asins)].slice(0, 20);
+  const single = list.length < 2;   // 多 ASIN 对比至少要 2 个
+  const args = { country: site, page_size: pageSize, ...(single ? { asin: list[0] } : { asins: list }) };
+  if (months > 0) {
+    const [start, end] = monthSpan(months);
+    Object.assign(args, { start_month: start.slice(0, 7), end_month: end.slice(0, 7) });
+  }
+  const name = `${single ? 'get_asin_keywords' : 'get_multi_asin_keyword_comparison'}${months > 0 ? '_monthly' : ''}`;
+  const { data, credits } = await callTool(name, args, opts);
   return {
     credits, total: num(data.total),
-    list: (data.list || []).map(k => ({ keyword: k.searchTerm, zh: k.searchTermZh || null, traffic: num(k.trafficSummary?.traffic?.total) })),
+    list: (data.list || []).map(k => ({
+      keyword: k.searchTerm, zh: k.searchTermZh || null, traffic: num(k.trafficSummary?.traffic?.total),
+      asins: single ? [list[0]] : (k.asins || []).map(a => a.asin).filter(Boolean), relevance: num(k.correlation?.score),
+    })),
   };
 }
 
@@ -278,6 +287,6 @@ function setToken(token) {
 }
 
 module.exports = {
-  SITES, config, hasToken, setToken, callTool, quota, searchProducts, relatedKeywords, keywordInfo, asinKeywords, abaTrends, keywordAsins, asinInfo,
+  SITES, config, hasToken, setToken, callTool, quota, searchProducts, relatedKeywords, keywordInfo, multiAsinKeywords, abaTrends, keywordAsins, asinInfo,
   XydcError, fromRelated, fromInfo,
 };
