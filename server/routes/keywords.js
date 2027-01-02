@@ -79,9 +79,14 @@ router.post('/run', canKw, audit, (req, res) => {
   const last = Q_LAST_RUN.get(p.source, p.country, p.key);
   if (last && ['queued', 'running'].includes(last.status)) return res.status(409).json({ error: '这个产品正在研究中，请等它跑完' });
   const seeds = cleanList(req.body?.seeds, 3, 80).map(x => x.toLowerCase());
-  const asins = cleanList(req.body?.asins, 30, 10).map(a => a.toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
+  let asins = cleanList(req.body?.asins, 30, 10).map(a => a.toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
   // 书签取回来的亚马逊搜索框联想词（数组，不按逗号拆）
-  const suggest = cleanList(Array.isArray(req.body?.suggest) ? req.body.suggest : [], 300, 80).map(x => x.toLowerCase());
+  let suggest = cleanList(Array.isArray(req.body?.suggest) ? req.body.suggest : [], 300, 80).map(x => x.toLowerCase());
+  // 没带参考 ASIN / 联想词（框被清空、只点了重新研究）就沿用这一组上次研究的，不退回西柚商品库按标题找
+  const prev = parse(Q_LAST_DONE.get(p.source, p.country, p.key)?.params) || {};
+  const reused = { asins: !asins.length && !!prev.asins?.length, suggest: !suggest.length && !!prev.suggest?.length };
+  if (reused.asins) asins = prev.asins.slice(0, 30);
+  if (reused.suggest) suggest = prev.suggest.slice(0, 300);
   const est = kr.estimate(Math.max(seeds.length, 2), asins.length > 0, suggest.length);
   const { budget } = kr.settings();
   const used = kr.weekUsed();
@@ -90,11 +95,12 @@ router.post('/run', canKw, audit, (req, res) => {
   }
   const id = db.prepare(`INSERT INTO kw_runs (source, country, code, product_key, params, status, credits_est, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`)
-    .run(p.source, p.country, p.code, p.key, JSON.stringify({ seeds, asins, suggest }), est, req.user.id, new Date().toISOString()).lastInsertRowid;
+    .run(p.source, p.country, p.code, p.key, JSON.stringify({ seeds, asins, suggest, reused }), est, req.user.id, new Date().toISOString()).lastInsertRowid;
   kr.enqueue(id);
   setAudit(res, {
     target_id: String(id), target_name: `${p.code}（${p.site}）`,
-    summary: `蓝海关键词研究 ${p.code}（${p.site}，预计约 ${est} 西柚额度）${seeds.length ? `，种子词：${seeds.join(' / ')}` : ''}`,
+    summary: `蓝海关键词研究 ${p.code}（${p.site}，预计约 ${est} 西柚额度，参考 ASIN ${asins.length} 个${reused.asins ? '（沿用上次）' : ''}、`
+      + `联想词 ${suggest.length} 个${reused.suggest ? '（沿用上次）' : ''}）${seeds.length ? `，种子词：${seeds.join(' / ')}` : ''}`,
   });
   res.json({ run: runView(Q_LAST_RUN.get(p.source, p.country, p.key)) });
 });

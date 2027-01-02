@@ -80,6 +80,9 @@ const SRC = `(async () => {
     }
   };
   grab(doc);
+  // 改了配送地址后重新取的这一页里没有结果（亚马逊偶尔返回空页）→ 用当前页面上的
+  if (!out.length && doc !== document) grab(document);
+  if (!out.length) { alert('B2BSXLJ：这一页没取到自然结果，刷新页面后再点一次书签（ERP 里原来的参考 ASIN 不会被清空）'); return; }
   if (out.length < 30) {
     try { const p2 = new URLSearchParams(P); p2.set('page', '2'); grab(await load(location.pathname + '?' + p2.toString())); } catch (e) {}
   }

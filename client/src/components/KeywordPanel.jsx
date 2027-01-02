@@ -120,6 +120,8 @@ export default function KeywordPanel({ source, country, code }) {
       const list = (Array.isArray(d.asins) ? d.asins : []).filter(x => /^[A-Z0-9]{10}$/.test(x?.asin || '')).slice(0, 30).map(x => ({
         asin: x.asin, title: String(x.title || '').slice(0, 200), image: /^https:\/\/m\.media-amazon\.com\//.test(x.image || '') ? x.image : null,
       }));
+      // 一个 ASIN 都没取到就不动原来的参考 ASIN（不然框被清空，研究就只能退回西柚商品库）
+      if (!list.length) { setAmz(a => ({ ...(a || {}), waiting: false, empty: true })); return true; }
       setFound(list);
       setAsins(list.map(x => x.asin).join(', '));
       // 旧版书签不取联想词（没有 suggest 字段）：提示重新拖一次
@@ -197,7 +199,9 @@ export default function KeywordPanel({ source, country, code }) {
   const scoreOf = (k) => cands.find(c => c.keyword === k)?.score || 0;
 
   const asinCount = asins.split(/[,，\s]+/).filter(a => /^[A-Z0-9]{10}$/i.test(a)).length;
-  const est = asinCount ? info.estimate : info.estimate_without_asins;
+  // 框里没有时服务器沿用这一组上次研究的参考 ASIN
+  const lastAsins = info.result?.params?.asins?.length || 0;
+  const est = asinCount || lastAsins ? info.estimate : info.estimate_without_asins;
   // 用产品页上的完整标题去亚马逊搜，每次随机挑一个这个国家的配送邮编；在打开的页面上点书签取前 30 个
   const openAmazon = () => {
     const a = info.amazon;
@@ -227,8 +231,9 @@ export default function KeywordPanel({ source, country, code }) {
 
   const run = async () => {
     const left = info.week.budget - info.week.used;
-    const noAsins = asinCount ? '' : '\n\n还没有参考 ASIN：会改用西柚商品库按标题里的词找，常常找不到。建议先「去亚马逊搜」。';
-    const using = `\n\n这次用：参考 ASIN ${asinCount} 个、亚马逊搜索框联想词 ${suggest.length} 个${suggest.length ? '' : '（没有：点「去亚马逊搜」后在亚马逊页面点书签会一起取）'}。`;
+    const noAsins = asinCount || lastAsins ? '' : '\n\n还没有参考 ASIN：会改用西柚商品库按标题里的词找，常常找不到。建议先「去亚马逊搜」。';
+    const using = `\n\n这次用：参考 ASIN ${asinCount || `${lastAsins}（沿用上次研究的）`} 个、亚马逊搜索框联想词 ${suggest.length} 个`
+      + `${suggest.length ? '' : '（没有：点「去亚马逊搜」后在亚马逊页面点新版书签会一起取）'}。`;
     if (!window.confirm(`用西柚洞察研究这个产品的关键词，大约花 ${est} 额度（本周预算还剩 ${left}）。确定吗？${using}${noAsins}`)) return;
     setBusy(true);
     setErr('');
@@ -306,6 +311,9 @@ export default function KeywordPanel({ source, country, code }) {
               )}
               {info.amazon && <span className="text-[11px] text-gray-400">第一次用先把 📌 拖到书签栏</span>}
             </div>
+            {amz?.empty && (
+              <div className="text-xs text-amber-700">书签这次没取到 ASIN（亚马逊页面可能没加载完），原来的参考 ASIN 没动；刷新亚马逊页面后再点一次书签</div>
+            )}
             {amz?.waiting && !found.length && (
               <div className="text-xs text-brand">
                 已打开 {info.amazon.host}（配送邮编 {amz.zip}）：在那个页面上点书签「B2BSXLJ 抓 ASIN」，会自动改配送地址、取前 30 个填回这里
@@ -390,7 +398,11 @@ export default function KeywordPanel({ source, country, code }) {
           )}
           {funnel && (
             <div className="text-xs text-gray-600 bg-gray-50 rounded px-2 py-1">
-              反查 {funnel.asins} 个参考 ASIN：{funnel.asins_with_data} 个在西柚有词，共 {funnel.reverse} 个词
+              反查 {funnel.asins} 个参考 ASIN
+              {info.result.params?.ref_source === 'xydc' && (
+                <span className="text-amber-700">（这次没带亚马逊搜到的参考 ASIN，只用了西柚商品库按标题找到的；先点「去亚马逊搜」、在亚马逊页面点书签，再重新研究）</span>
+              )}
+              ：{funnel.asins_with_data} 个在西柚有词，共 {funnel.reverse} 个词
               {funnel.parent_checked ? `（子体没词，又按父体查了 ${funnel.parent_checked} 个，找到 ${funnel.parent} 个）` : ''}
               {' · '}亚马逊联想词 {funnel.amazon} 个 · 以词找词 {funnel.related} 个
               {funnel.seeds2?.length ? ` · 长尾第二轮（用 ${funnel.seeds2.join(' / ')} 再找）${funnel.longtail} 个` : ''}
@@ -402,6 +414,7 @@ export default function KeywordPanel({ source, country, code }) {
               种子词：{(info.result.params?.seeds || []).join(' / ')}
               {SEED_FROM[info.result.params?.seed_from] ? `（${SEED_FROM[info.result.params.seed_from]}）` : ''}
               {' · '}参考 ASIN {(info.result.params?.refs || []).length} 个{info.result.params?.ref_source === 'amazon' ? '（亚马逊搜索）' : info.result.params?.ref_source ? '（西柚商品库）' : ''}
+              {info.result.params?.reused?.asins && '（沿用上次研究的）'}
               {info.result.params?.period === 'months12' && ' · 西柚近 7 天数据太少，按近 12 个月（搜索量是这段时间的周平均）'}
               {info.result.params?.relevance_by === 'words' && ' · 相关度按词判断（西柚给不出）'}
             </span>
