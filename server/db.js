@@ -637,6 +637,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS xydc_cache (
   at TEXT NOT NULL,
   data TEXT NOT NULL
 )`);
+// 关键词在亚马逊前台的搜索结果数（书签在用户自己的亚马逊页面上数的，按站点 + 关键词存，所有产品共用）
+db.exec(`CREATE TABLE IF NOT EXISTS kw_amazon_counts (
+  site TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  results INTEGER,
+  checked_at TEXT NOT NULL,
+  checked_by INTEGER,
+  PRIMARY KEY (site, keyword)
+)`);
 
 // 订单的供货来源：NULL = DropLJ（DropXL，原来的全部订单）；'drophr' = HomeRoots。
 // 确认采购时按它决定推送到哪个供应商；DropHR 订单的供应商单号存在 dropxl_order_id（HomeRoots 发票号）。

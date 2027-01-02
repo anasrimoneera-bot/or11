@@ -123,7 +123,7 @@ const COLOUR = groups({ black: 'black schwarz noir nero negro', white: 'white we
   beige: 'beige creme cream crème crema taupe', blue: 'blue blau bleu blu azul', green: 'green grün vert verde',
   red: 'red rot rouge rosso rojo', yellow: 'yellow gelb jaune giallo amarillo' });
 // 室外产品（花园 / 阳台）和室内的词（esszimmer、küche…）对不上，反过来也一样
-const PLACE = groups({ outdoor: 'garten garden outdoor terrasse balkon patio jardin giardino jardín exterior',
+const PLACE = groups({ outdoor: 'garten garden outdoor terrasse balkon patio jardin giardino jardín exterior', camping: 'camping',
   indoor: 'esszimmer esstisch wohnzimmer küche schlafzimmer indoor kitchen bedroom cuisine soggiorno cucina cocina' });
 // 材质按包含算（polyrattan、akazienholz），颜色按词尾算（dunkelgrau），不到 4 个字母的要整词一样
 const groupsIn = (s, list, contains) => {
@@ -291,9 +291,9 @@ function variantHits(kw, variants) {
 const median = (a) => { const s = a.filter(x => x != null).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
 // 开始前估算要花的额度（按西柚计费规则）：参考 ASIN 来自亚马逊时查 20 个的品牌（40）+ 30 个分两批反查（每批 100 个词 25），
-// 否则西柚商品库找（10）+ 一批反查（25）；每个种子词 50、补指标 15、亚马逊联想词每 10 个 1、趋势 60、头部竞争 10
+// 否则西柚商品库找（10）+ 一批反查（25）；每个种子词 50、补指标 15、亚马逊联想词每 10 个 1、长尾第二轮 60、趋势 60、头部竞争 10
 function estimate(seedCount, fromAmazon = true, suggestCount = 0) {
-  return (fromAmazon ? 40 + 50 : 10 + 25) + seedCount * 50 + 15 + Math.ceil(suggestCount / 10) + 60 + 10;
+  return (fromAmazon ? 40 + 50 : 10 + 25) + seedCount * 50 + 15 + Math.ceil(suggestCount / 10) + 60 + 60 + 10;
 }
 
 // ---------- 亚马逊：各站点域名和随机配送邮编（大城市，避开海岛 / 偏远地区），搜索词 = 产品页上的完整标题去掉我们的占位品牌 ----------
@@ -391,7 +391,7 @@ async function research(runId) {
     reverse: comp.size, parent: comp.size - childWords, parent_checked: months && childWords < SPARSE ? Math.min(pool.length, 30) : 0,
   };
   // 亚马逊搜索框联想词（书签在亚马逊页面上取回来的，买家真实在搜的词）
-  const suggest = [...new Set((params.suggest || []).map(lc).filter(k => k && k.length <= 80 && !/\bb0[a-z0-9]{8}\b/i.test(k)))].slice(0, 200);
+  const suggest = [...new Set((params.suggest || []).map(lc).filter(k => k && k.length <= 80 && !/\bb0[a-z0-9]{8}\b/i.test(k)))].slice(0, 300);
   const spec = specOf(p);
 
   // 种子词：手填的；没填就用竞品流量词里的 2 个（几个竞品都有的优先，再看和标题有几个共同词、流量，不超过 4 个词、
@@ -483,6 +483,30 @@ async function research(runId) {
     }
   };
   scoreAll();
+
+  // 4b. 长尾第二轮：严格相关的词里搜索量最高、还没当过种子词的 6 个再各以词找词一次（不带参考 ASIN，每 20 个词 1 额度），
+  //     找到的新词（多是带尺寸 / 人数 / 材质 / 用途的长尾词）一起筛
+  const usedSeeds = new Set(seeds.map(sd => content(sd).sort().join(' ')));
+  // 近 12 个月模式下很多词这时还没有搜索量（后面查 52 周趋势才补上），没搜索量的按反查流量排在后面
+  const seeds2 = list.filter(c => c.relevant && content(c.keyword).length <= 4 && !usedSeeds.has(content(c.keyword).sort().join(' ')))
+    .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1) || (b.competitor_traffic || 0) - (a.competitor_traffic || 0)).slice(0, 6).map(c => c.keyword);
+  funnel.longtail = 0;
+  if (seeds2.length) {
+    step('related');
+    for (const seed of seeds2) {
+      const r = add(await xydc.relatedKeywords(p.site, seed, { pageSize: 200, months: monthly ? 12 : 0 }, opts));
+      for (const k of r.list) {
+        const key = lc(k.keyword);
+        if (!key || cands.has(key)) continue;
+        const c = { ...k, keyword: key, relevance: null, origin: 'related', seed, pass: 2 };
+        cands.set(key, c);
+        list.push(c);
+        funnel.longtail++;
+      }
+    }
+    if (funnel.longtail) scoreAll();
+  }
+  funnel.seeds2 = seeds2;
 
   // 5. 能用的前 100 个查 12 周搜索量趋势。近 12 个月模式查 52 周（每 20 个词·周 1 额度，所以最多 40 个）：
   //    最新一周没有搜索量的（季节性产品淡季常见）用这 52 周里有数据那几周的平均，和以词找词按 12 个月给的周平均一致
